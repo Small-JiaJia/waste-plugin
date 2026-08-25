@@ -4,6 +4,7 @@ import {
   pluginApplications
 } from "./config/constant.js"
 
+// 加载插件 apps（原有逻辑）
 const files = fs.readdirSync(pluginApplications).filter(file => file.endsWith('.js'))
 
 let ret = []
@@ -25,10 +26,11 @@ for (let i in files) {
   }
   apps[name] = ret[i].value[Object.keys(ret[i].value)[0]]
 }
-logger.info('------(ˊ·ω·ˋ)------');
-logger.info('waste-plugin载入成功!');
-logger.info('仓库地址 https://github.com/Small-JiaJia/waste-plugin.git');
-logger.info('Created By 小佳佳');
-logger.info('-------------------');
 
-export { apps };
+logger.info('------(ˊ·ω·ˋ)------')
+logger.info('waste-plugin载入成功!')
+logger.info('仓库地址 https://github.com/Small-JiaJia/waste-plugin.git')
+logger.info('Created By 小佳佳')
+logger.info('-------------------')
+
+export { apps }
