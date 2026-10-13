@@ -3,7 +3,7 @@
 ### 介绍
 - Miao-Yunzai的个人自用向小型插件，收集一些自用的小玩具。
 
-- yoimiya-kokomi，其实我一直是你的粉丝，从Miao-Yunzai诞生开始，我就已经被你吸引深深吸引~
+- yoimiya-kokomi酱，其实我一直是你的粉丝，从Miao-Yunzai诞生开始，我就已经被你吸引深深吸引~
 
 安装
 推荐使用git进行安装，以方便后续升级。在BOT根目录夹打开终端，运行
@@ -18,9 +18,10 @@ pnpm install -P
 |指令|说明|
 |-----|-----|
 |1+1|=2|
-|#抽签/#求签/#御神签|模仿鸣神大社抽签|
-|#6.6深渊/#6.6剧诗/#6.6幽境 |原神各版本三路模式资源，保留玉衡杯风格|
-|#占卜 |模仿月谕圣牌占卜|
+|#抽签/#求签/#御神签| 模仿鸣神大社抽签|
+|#6.6深渊/#6.6剧诗/#6.6幽境 | 原神各版本三路模式资源，保留玉衡杯风格|
+|#占卜 | 模仿月谕圣牌占卜|
+|#单抽/#十连/#百连/#设置抽卡粉球/xx#设置抽卡武器xx/#设置抽卡蓝球xx | 调用miao-plugin相关资源，适配原神5.0后的新抽卡规则|
 
 ### 注意
 必需：miao-plugin（原版！！！fork？俺不知道~不懂的，就问Ai吧）
@@ -36,6 +37,7 @@ pnpm install -P
 | #求签| 来自[l-plugin](https://github.com/liuly0322/l-plugin)| 
 | abyssVersion.js | 来自[mora-plugin](https://gitcode.com/jiuyixian/mora-plugin)| 
 | 原神各版本三路模式资源 | 来自[B站妮可少女HomDGCat](https://space.bilibili.com/3537104994831140)| 
+| 抽卡相关功能 | 来自[flower-plugin](https://github.com/Nwflower/flower-plugin)| 
 
 ### Ciallo～(∠・ω< )⌒☆
 * 如果你觉得本插件还行，不妨请留下一个免费的star吧，你的支持是我们前进的最大动力
