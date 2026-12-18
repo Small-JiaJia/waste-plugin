@@ -1,45 +1,72 @@
 # waste-plugin
 
 ### 介绍
-- Miao-Yunzai的个人自用向小型插件，收集一些自用的小玩具。
 
+- Miao-Yunzai的个人自用向小型插件，收集一些自用的小玩具。
 - yoimiya-kokomi酱，其实我一直是你的粉丝，从Miao-Yunzai诞生开始，我就已经被你吸引深深吸引~
 
-安装
+> 本项目后续由 AI 辅助编写，不保证兼容所有 Yunzai 分支。遇到问题请带上日志自行排查。
+
+---
+
+安装  
 推荐使用git进行安装，以方便后续升级。在BOT根目录夹打开终端，运行
 
 // 使用github
+
 ```
 git clone --depth=1 https://github.com/Small-JiaJia/waste-plugin.git plugins/waste-plugin
 pnpm install -P
 ```
+
 ### 功能一览列表
 
-|指令|说明|
-|-----|-----|
-|1+1|=2|
-|#抽签/#求签/#御神签| 模仿鸣神大社抽签|
-|#6.6深渊/#6.6剧诗/#6.6幽境 | 原神各版本三路模式资源，保留玉衡杯风格|
-|#占卜 | 模仿月谕圣牌占卜|
-|#单抽/#十连/#百连/#设置抽卡粉球/xx#设置抽卡武器xx/#设置抽卡蓝球xx | 调用miao-plugin相关资源，适配原神5.0后的新抽卡规则|
+| 指令                                        | 说明                               |
+| ----------------------------------------- | -------------------------------- |
+| 1+1                                       | =2                               |
+| #抽签/#求签/#御神签                              | 模仿鸣神大社抽签                         |
+| #6.6深渊/#6.6剧诗/#6.6幽境                      | 原神各版本三路模式资源，保留玉衡杯风格              |
+| #占卜                                       | 模仿月谕圣牌占卜                         |
+| #单抽/#十连/#百连/#设置抽卡粉球/xx#设置抽卡武器xx/#设置抽卡蓝球xx | 调用miao-plugin相关资源，适配原神5.0后的新抽卡规则 |
+
+### 提瓦特小助手抽卡记录（仅原神）
+
+| 指令 | 作用 |
+| -------------------- | -------------------------------- |
+| `#更新提瓦特小助手抽卡记录 [链接]` | 把本地抽卡记录更新到提瓦特小助手云端：先对比双方最早记录，按 id 合并小助手原有记录后再上传，避免老记录丢失（需确认） |
+| `#下载提瓦特小助手抽卡记录 [链接]` | 从提瓦特小助手下载记录并覆盖本地记录（需确认） |
+| `#删除抽卡记录` | 删除本地该 UID 的抽卡记录（需确认） |
+
+说明：
+
+- `[链接]` 可省略；不带链接时会自动使用 genshin 缓存或 `xiaoyao-cvs-plugin` 已绑定的 stoken 获取 authkey，失败后再提示私聊发送链接。
+- `#更新` 需要本地已有该 UID 的抽卡记录；更新前会对比双方最早记录并合并小助手独有记录（原神游戏内抽卡记录仅保留约一年，本地缺少更早历史属正常现象，合并可避免老记录丢失）。`#下载` 会清空本地独有记录。
+- 仅支持原神，星铁暂不支持。
+- 免责声明：更新/下载/删除功能通过非官方接口修改提瓦特小助手云端或本地抽卡记录，可能出现同步异常、覆盖或记录丢失等风险，请确认后使用并自行承担后果。
 
 ### 注意
+
 必需：miao-plugin（原版！！！fork？俺不知道~不懂的，就问Ai吧）
 
 ### 更新插件
+
 没有内置更新功能，更新请手动拉取本项目
 
 ### 致谢
+
 | 贡献 | 项目 |
-| :--- | :--- |
-| constant.js和index.js代码 | 来自[TianRu-plugin](https://gitee.com/HDTianRu/TianRu-plugin)| 
-| 计算器| 来自[suiyue](https://gitee.com/Acceleratorsky/suiyue)| 
-| #求签| 来自[l-plugin](https://github.com/liuly0322/l-plugin)| 
-| abyssVersion.js | 来自[mora-plugin](https://gitcode.com/jiuyixian/mora-plugin)| 
-| 原神各版本三路模式资源 | 来自[B站妮可少女HomDGCat](https://space.bilibili.com/3537104994831140)| 
-| 抽卡相关功能 | 来自[flower-plugin](https://github.com/Nwflower/flower-plugin)| 
+| --- | --- |
+| 提瓦特小助手相关功能 | [TianRu-plugin](https://github.com/HDTianRu/TianRu-plugin) |
+| 计算器 | [suiyue](https://gitee.com/Acceleratorsky/suiyue) |
+| #求签 | [l-plugin](https://github.com/liuly0322/l-plugin) |
+| abyssVersion.js | [mora-plugin](https://gitcode.com/jiuyixian/mora-plugin) |
+| 原神各版本三路模式资源 | [B站妮可少女HomDGCat](https://space.bilibili.com/3537104994831140) |
+| 抽卡相关功能 | [flower-plugin](https://github.com/Nwflower/flower-plugin) |
+
+感谢以上项目与作者的开源分享。
 
 ### Ciallo～(∠・ω< )⌒☆
-* 如果你觉得本插件还行，不妨请留下一个免费的star吧，你的支持是我们前进的最大动力
-* 有新的想法可以在issue中提出来改进这个插件
-* 严禁用于任何商业用途和非法行为
+
+- 如果你觉得本插件还行，不妨请留下一个免费的star吧，你的支持是我们前进的最大动力
+- 有新的想法可以在issue中提出来改进这个插件
+- 严禁用于任何商业用途和非法行为

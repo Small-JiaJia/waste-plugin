@@ -52,6 +52,15 @@ const helpGroups = [
       { command: '#设置抽卡撤回时间60', description: '设置未出货结果的撤回秒数。' },
     ],
   },
+  {
+    name: '抽卡记录',
+    mark: '07',
+    entries: [
+      { command: '#更新提瓦特小助手抽卡记录 [链接]', description: '把本地抽卡记录更新到提瓦特小助手云端：先对比双方最早记录，合并小助手原有老记录后再上传（需回复确认）；不填链接时自动用缓存或逍遥插件获取 authkey。' },
+      { command: '#下载提瓦特小助手抽卡记录 [链接]', description: '从提瓦特小助手下载记录并覆盖本地抽卡记录（会清空本地独有记录，需回复确认）；不填链接时同样自动获取 authkey。' },
+      { command: '#删除抽卡记录', description: '删除本地该 UID 的抽卡记录（需回复确认）。' },
+    ],
+  },
 ]
 
 export class Help extends plugin {
