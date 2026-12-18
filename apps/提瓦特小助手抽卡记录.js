@@ -13,6 +13,7 @@ import os from "os";
 import fs from 'node:fs';
 import moment from "moment";
 import fetch from "node-fetch";
+import YAML from "yaml";
 import plugin from '../../../lib/plugins/plugin.js';
 import gsCfg from "../../genshin/model/gsCfg.js";
 import GachaLog from "../../genshin/model/gachaLog.js";
@@ -82,7 +83,7 @@ export class ImportGcLog extends plugin {
       region = param.region;
       e.uid = uid;
     } else {
-      uid = e.uid || e?.runtime?.user?._regUid || await getUid(e);
+      uid = await resolveUid(e);
       if (!uid) {
         e.reply("未找到绑定 UID，请私聊发送\n#更新提瓦特小助手抽卡记录 + 抽卡分析链接");
         return true;
@@ -276,6 +277,7 @@ export class ImportGcLog extends plugin {
 
     let msg = `${head}\n本地抽卡记录已更新到提瓦特小助手云端\n共${total}条：角色${countMap[301]} / 武器${countMap[302]} / 集录${countMap[500]} / 常驻${countMap[200]}`;
     if (tip) msg += `\n小助手返回：${tip}`;
+    msg += `\n提示：更新已写入云端，在小程序内从历史记录进入即可看到最新记录，无需手动同步；仅在小程序内修改/新增记录后，才需点右上角「同步云端」`;
     await e.reply(msg, false, { at: true });
     return true;
   }
@@ -284,7 +286,7 @@ export class ImportGcLog extends plugin {
     if (!e.user_id) return true;
     const cmd = "#下载提瓦特小助手抽卡记录";
     const urlMatch = /https.*/.exec(e.msg);
-    const uid = e.uid || e?.runtime?.user?._regUid || await getUid(e);
+    const uid = await resolveUid(e);
     let authkey, region;
 
     if (urlMatch) {
@@ -375,7 +377,7 @@ export class ImportGcLog extends plugin {
     this.finish("logUrl");
 
     if (!current.uid) {
-      current.uid = current?.runtime?.user?._regUid || stored?.uid || await getUid(current);
+      current.uid = current?.runtime?.user?._regUid || stored?.uid || await resolveUid(current);
     }
     let gacha = new GachaLog(current);
     gacha.uid = current.uid;
@@ -402,7 +404,7 @@ export class ImportGcLog extends plugin {
   async _getGcLog(e) {
     if (!e.authkey) return true;
     if (!e.uid) {
-      e.uid = e?.runtime?.user?._regUid || await getUid(e);
+      e.uid = await resolveUid(e);
     }
     let res = await fetchAssistantGacha(e.uid, e.authkey, e.region);
     if (!res.ok) {
@@ -646,9 +648,15 @@ async function getXiaoyaoAuthKey(e, gacha, uid, region) {
     let authkey = authkeyrow?.data?.authkey;
     if (!authkey) {
       let msg = String(authkeyrow?.message || "接口无响应");
-      let tip = /登录状态失效|登录失效|stoken/i.test(msg)
-        ? "逍遥插件登录状态已失效，请先发送【#扫码绑定】重新绑定"
-        : `authkey获取失败：${msg}`;
+      let localSk = user.getStoken?.(e.user_id) || {};
+      let tip;
+      if (!localSk?.stoken) {
+        tip = "本地没有该 UID 的 stoken，请先发送【#扫码绑定】";
+      } else if (/登录状态失效|登录失效|stoken/i.test(msg)) {
+        tip = "逍遥插件登录状态已失效，请先发送【#扫码绑定】重新绑定";
+      } else {
+        tip = `authkey获取失败：${msg}`;
+      }
       return { ok: false, msg: tip };
     }
     let check = await checkAuthKey(gacha, authkey, region, uid);
@@ -694,10 +702,47 @@ function getRegionTimeZone(region) {
   }
 }
 
-async function getUid(e) {
-  const uidKey = `Yz:genshin:mys:qq-uid:${e.user_id}`;
-  const uid = await redis.get(uidKey);
-  if (uid) {
-    return uid;
+/**
+ * 解析当前用户的原神 UID。
+ * 优先级：消息/上下文自带 uid > redis 缓存 > genshin 用户库（NoteUser） > 逍遥插件 stoken 绑定。
+ * 新版 genshin 的 UID 绑定存在 SQLite 里，redis 的 qq-uid 键可能不存在；
+ * 仅看 redis 会把已绑定 UID / 已扫码的用户误判成「未绑定 UID」。
+ */
+async function resolveUid(e) {
+  if (e.uid) return String(e.uid);
+  if (e?.runtime?.user?._regUid) return String(e.runtime.user._regUid);
+
+  let uid = await redis.get(`Yz:genshin:mys:qq-uid:${e.user_id}`);
+  if (uid) return String(uid);
+
+  /** genshin 用户库绑定（NoteUser）：会顺带把 e.user 挂上，后续逍遥插件也能用 */
+  try {
+    const NoteUser = (await import("../../genshin/model/mys/NoteUser.js")).default;
+    let user = await NoteUser.create(e);
+    uid = user?.getUid?.("gs") || e?.user?.getUid?.("gs");
+    if (uid) return String(uid);
+  } catch (err) {
+    console.error(err);
   }
+
+  /** 兜底：从逍遥插件 stoken 绑定 yaml 里找原神 UID（region 为原神服务器） */
+  uid = getXiaoyaoGsUid(e.user_id);
+  if (uid) return String(uid);
+  return undefined;
+}
+
+function getXiaoyaoGsUid(userId) {
+  if (!userId) return "";
+  let file = `${_path}/plugins/xiaoyao-cvs-plugin/data/yaml/${userId}.yaml`;
+  if (!fs.existsSync(file)) return "";
+  try {
+    let data = YAML.parse(fs.readFileSync(file, "utf8")) || {};
+    let regions = [ "cn_gf01", "cn_qd01", "os_usa", "os_euro", "os_asia", "os_cht" ];
+    for (let item of Object.values(data)) {
+      if (item?.uid && regions.includes(item.region)) return String(item.uid);
+    }
+  } catch (err) {
+    console.error(err);
+  }
+  return "";
 }
