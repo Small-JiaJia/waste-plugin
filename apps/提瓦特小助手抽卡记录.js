@@ -4,8 +4,12 @@
  *
  * 指令：
  * - #更新提瓦特小助手抽卡记录 [链接]：把本地抽卡记录更新到提瓦特小助手云端
- * - #下载提瓦特小助手抽卡记录 [链接]：从提瓦特小助手下载并覆盖本地抽卡记录
+ * - #下载提瓦特小助手抽卡记录 [链接]：从提瓦特小助手下载并覆盖本地抽卡记录（并同步千星奇域记录）
  * - #删除抽卡记录：删除本地抽卡记录
+ *
+ * 千星奇域（常驻颂愿 1000 / 活动颂愿 2000）：
+ * - 小助手 UIGF 导入只接受 v2.x 常规列表，无法携带千星；上传会清空云端千星，因此检测到千星时会取消更新
+ * - 下载时通过官方 getBeyondGachaLog 接口拉取千星记录，按 1000.json / 2000.json 合并保存到本地
  *
  * 依赖：genshin 插件（GachaLog/gsCfg/MysInfo）、miao-plugin（Weapon/Data）、node-fetch、moment
  */
@@ -19,6 +23,7 @@ import GachaLog from "../../genshin/model/gachaLog.js";
 import { Weapon } from "../../miao-plugin/models/index.js";
 import { Data } from "../../miao-plugin/components/index.js";
 import MysInfo from "../../genshin/model/mys/mysInfo.js";
+import { UGC_POOLS, checkUgcAccount, syncUgcToLocal } from "../model/beyondGacha.js";
 const _path = process.cwd()
 
 export class ImportGcLog extends plugin {
@@ -58,6 +63,11 @@ export class ImportGcLog extends plugin {
       302: "武器",
       500: "集录",
       200: "常驻"
+    };
+
+    this.ugcTypeName = {
+      1000: "常驻颂愿",
+      2000: "活动颂愿"
     };
   }
 
@@ -157,6 +167,34 @@ export class ImportGcLog extends plugin {
     }
     let localCount = localList.length;
     let localEarliest = localList[0].time;
+
+    /**
+     * 千星记录保护：
+     * 小助手 uigf.php 只接受 UIGF v2.x 常规祈愿列表（v4.2 会被拒绝、附加 hk4e_ugc 会被丢弃），
+     * 上传会覆盖并清空小助手云端已保存的千星记录，因此检测到千星时取消本次更新。
+     * 小助手也不提供读取云端千星的接口，只能结合本地千星文件与官方颂愿接口判断。
+     */
+    let ugcCheck = await checkUgcAccount(dir, authkey, region, uid);
+    if (ugcCheck.exists) {
+      let localDetail = UGC_POOLS.map((p) => `${p.typeName}${ugcCheck.localCounts?.[p.type] || 0}条`).join("、");
+      let lines = [ `UID:${uid} 检测到千星奇域抽卡记录（本地：${localDetail}` +
+        (ugcCheck.remotePools?.length
+          ? `；官方接口可查询到：${ugcCheck.remotePools.map((t) => this.ugcTypeName[t] || t).join("、")}`
+          : "") +
+        "）。" ];
+      lines.push("提瓦特小助手 UIGF 导入仅支持 UIGF v2.x 常规祈愿记录，无法携带千星奇域记录；上传会覆盖并清空小助手云端已保存的千星记录。");
+      lines.push("为避免云端千星记录被清空，本次更新已取消。");
+      lines.push("如需把千星记录保存到本地，请先发送【#下载提瓦特小助手抽卡记录】。");
+      e.reply(lines.join("\n"), false, { at: true });
+      return true;
+    }
+    if (ugcCheck.unknown) {
+      e.reply([
+        `UID:${uid} 无法确认是否存在千星奇域抽卡记录（${ugcCheck.msg}）。`,
+        "上传 UIGF v2.3 可能覆盖并清空小助手云端千星记录，为避免误清空，本次更新已取消，请稍后重试。"
+      ].join("\n"), false, { at: true });
+      return true;
+    }
 
     /** 读取提瓦特小助手现有记录，与本地按 id 取并集：避免本地较新时覆盖掉小助手的老记录 */
     let remoteRes = await fetchAssistantGacha(uid, authkey, region);
@@ -322,14 +360,7 @@ export class ImportGcLog extends plugin {
     }
 
     if (authkey) {
-      e.reply([
-        "警告：即将用【提瓦特小助手】的记录覆盖本地抽卡记录",
-        "本地独有、小助手里没有的记录会被清空",
-        `UID:${e.uid}`,
-        "免责声明：本功能通过非官方接口覆盖本地抽卡记录，可能造成本地记录丢失，请确认后使用，后果自负。",
-        "确认请回复【确认/确定】",
-        "取消请回复【取消】",
-      ].join("\n"));
+      e.reply(downloadWarning(e.uid));
       this.setContext("confirm");
     }
     return true;
@@ -363,7 +394,7 @@ export class ImportGcLog extends plugin {
       return;
     }
 
-    this.reply("开始用【提瓦特小助手】抽卡记录覆盖本地记录，请稍后...");
+    this.reply("开始用【提瓦特小助手】抽卡记录覆盖本地记录，并同步千星奇域记录，请稍后...");
     this.e.authkey = confirm.authkey;
     this.e.uid = confirm.uid;
     await this._getGcLog(confirm);
@@ -388,14 +419,7 @@ export class ImportGcLog extends plugin {
     current.uid = gacha.uid || current.uid;
     current.authkey = param.authkey;
     current.region = param.region;
-    current.reply([
-      "警告：即将用【提瓦特小助手】的记录覆盖本地抽卡记录",
-      "本地独有、小助手里没有的记录会被清空",
-      `UID:${current.uid}`,
-      "免责声明：本功能通过非官方接口覆盖本地抽卡记录，可能造成本地记录丢失，请确认后使用，后果自负。",
-      "确认请回复【确认/确定】",
-      "取消请回复【取消】",
-    ].join("\n"));
+    current.reply(downloadWarning(current.uid));
     this.setContext("confirm");
   }
 
@@ -404,14 +428,19 @@ export class ImportGcLog extends plugin {
     if (!e.uid) {
       e.uid = await resolveUid(e);
     }
-    let res = await fetchAssistantGacha(e.uid, e.authkey, e.region);
+    let region = e.region || getServer(e.uid);
+    let dir = `${_path}/data/gachaJson/${e.user_id}/${e.uid}`;
+    let res = await fetchAssistantGacha(e.uid, e.authkey, region);
     if (!res.ok) {
       e.reply(`UID:${e.uid}${res.msg}`);
       return true;
     }
     let list = res.list;
     if (!list?.length || list?.length <= 0) {
-      await e.reply(`UID:${e.uid}提瓦特小助手抽卡记录为空`, false, { at: true });
+      /** 常规记录为空时仍同步千星记录，避免只有千星记录的账号无法下载 */
+      await e.reply(`UID:${e.uid}提瓦特小助手常规抽卡记录为空，保留本地常规记录，仅同步千星奇域记录...`, false, { at: true });
+      let ugc = await syncUgcToLocal(dir, e.authkey, region, e.uid);
+      await e.reply(ugcSummaryText(e.uid, ugc), false, { at: true });
       return true;
     }
     let data = await dealJson(list, e);
@@ -419,7 +448,7 @@ export class ImportGcLog extends plugin {
     let msg = `UID:${e.uid}\n已用提瓦特小助手抽卡记录覆盖本地记录`;
     let gachaLog = new GachaLog(e);
     gachaLog.uid = e.uid;
-    for (let type of [ "301", "302", "500", "200" ]) {
+    for (let type of [ "301", "302", "200" ]) {
       if (!this.typeName[type]) continue;
       gachaLog.type = type;
       /** 小助手为空的卡池也写空数组，确保本地不留旧数据 */
@@ -427,7 +456,21 @@ export class ImportGcLog extends plugin {
       gachaLog.writeJson(finalJson);
       msg += `\n${this.typeName[type]}记录：覆盖为${finalJson.length}条`;
     }
-    await e.reply(msg, false, { at: true });
+    /** 小助手不提供集录（500）数据，无返回时保留本地集录记录，避免被空数组清空 */
+    if (data[500]?.length) {
+      gachaLog.type = "500";
+      let final500 = mergeJson([], data[500]);
+      gachaLog.writeJson(final500);
+      msg += `\n${this.typeName[500]}记录：覆盖为${final500.length}条`;
+    } else {
+      let local500 = readLocalJson(dir, "500");
+      msg += `\n${this.typeName[500]}记录：小助手不提供，保留本地${local500.length}条`;
+    }
+
+    /** 千星奇域记录：小助手不返回，改为从官方颂愿接口同步并合并到本地 */
+    await e.reply(`${msg}\n正在同步千星奇域颂愿记录（常驻颂愿/活动颂愿，首次记录较多时约需1~2分钟），请稍候...`, false, { at: true });
+    let ugc = await syncUgcToLocal(dir, e.authkey, region, e.uid);
+    await e.reply(ugcSummaryText(e.uid, ugc), false, { at: true });
     return true;
   }
 
@@ -469,6 +512,43 @@ export class ImportGcLog extends plugin {
     }
   }
 
+}
+
+function downloadWarning(uid) {
+  return [
+    "警告：即将用【提瓦特小助手】的记录覆盖本地抽卡记录",
+    "角色/武器/常驻：以小助手云端为准，本地独有记录会被清空",
+    "集录：小助手不提供，将保留本地集录记录",
+    "千星奇域（常驻/活动颂愿）：从官方颂愿记录同步并合并到本地，记录较多时约需1~2分钟",
+    `UID:${uid}`,
+    "免责声明：本功能通过非官方接口覆盖本地抽卡记录，可能造成本地记录丢失，请确认后使用，后果自负。",
+    "确认请回复【确认/确定】",
+    "取消请回复【取消】",
+  ].join("\n");
+}
+
+function ugcSummaryText(uid, ugc) {
+  let msg = `UID:${uid} 千星奇域记录同步结果：`;
+  for (let item of ugc.summary) {
+    if (item.ok) {
+      msg += `\n${item.typeName}：本地共${item.total}条（新增${item.added}条）`;
+    } else {
+      msg += `\n${item.typeName}：获取失败（${item.msg}），保留本地${item.total}条`;
+    }
+  }
+  return msg;
+}
+
+function readLocalJson(dir, type) {
+  let file = `${dir}/${type}.json`;
+  if (!fs.existsSync(file)) return [];
+  try {
+    let arr = JSON.parse(fs.readFileSync(file, "utf8"));
+    return Array.isArray(arr) ? arr : [];
+  } catch (err) {
+    console.error(err);
+    return [];
+  }
 }
 
 function getServer(uid) {
