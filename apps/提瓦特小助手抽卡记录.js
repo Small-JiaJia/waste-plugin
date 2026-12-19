@@ -9,7 +9,6 @@
  *
  * 依赖：genshin 插件（GachaLog/gsCfg/MysInfo）、miao-plugin（Weapon/Data）、node-fetch、moment
  */
-import os from "os";
 import fs from 'node:fs';
 import moment from "moment";
 import fetch from "node-fetch";
@@ -21,7 +20,6 @@ import { Weapon } from "../../miao-plugin/models/index.js";
 import { Data } from "../../miao-plugin/components/index.js";
 import MysInfo from "../../genshin/model/mys/mysInfo.js";
 const _path = process.cwd()
-const NEWLINE = os.platform() === "win32" ? "\r\n" : "\n";
 
 export class ImportGcLog extends plugin {
   constructor() {
@@ -33,12 +31,12 @@ export class ImportGcLog extends plugin {
       rule: [
         {
           // #下载提瓦特小助手抽卡记录 [链接]：用小助手记录覆盖本地
-          reg: "^#?(下载|覆盖)提瓦特小助手(抽卡|祈愿)?(记录|历史)( *|" + NEWLINE + "*)(https.*)?$",
+          reg: "^#?(下载|覆盖)提瓦特小助手(抽卡|祈愿)?(记录|历史)\\s*(https.*)?$",
           fnc: "downloadGcLog"
         },
         {
           // #更新提瓦特小助手抽卡记录 [链接]：把本地记录更新到提瓦特小助手
-          reg: "^#?更新提瓦特小助手(抽卡|祈愿)?(记录|历史)( *|" + NEWLINE + "*)(https.*)?$",
+          reg: "^#?更新提瓦特小助手(抽卡|祈愿)?(记录|历史)\\s*(https.*)?$",
           fnc: "updateGcLog"
         },
         {
@@ -97,13 +95,14 @@ export class ImportGcLog extends plugin {
       /** 再自动用本地插件（genshin 缓存 / xiaoyao-cvs-plugin 已绑定 stoken）获取 authkey */
       if (!authkey) {
         let res = await resolveAuthKey(e, uid, region);
-        if (res.ok) authkey = res.authkey;
-        else if (res.msg) e.reply(`UID:${uid}，${res.msg}`);
-      }
-
-      if (!authkey) {
-        e.reply(`未获取到 UID:${uid} 的有效 authkey\n请私聊发送\n#更新提瓦特小助手抽卡记录 + 抽卡分析链接\n或先发送【#扫码绑定】让逍遥插件绑定 stoken 后重试`);
-        return true;
+        if (res.ok) {
+          authkey = res.authkey;
+        } else {
+          let tip = res.msg ? `UID:${uid}，${res.msg}` : `UID:${uid}，未获取到有效 authkey`;
+          tip += "\n请私聊发送\n#更新提瓦特小助手抽卡记录 + 抽卡分析链接\n或先发送【#扫码绑定】让逍遥插件绑定 stoken 后重试";
+          e.reply(tip);
+          return true;
+        }
       }
     }
 
@@ -312,8 +311,9 @@ export class ImportGcLog extends plugin {
       /** 自动取 authkey：redis 缓存（genshin）> xiaoyao-cvs-plugin 已绑定 stoken */
       let res = await resolveAuthKey(e, uid, region);
       if (!res.ok) {
-        if (res.msg) e.reply(`UID:${uid}，${res.msg}`);
-        e.reply(`请私聊发送\n${cmd} + 抽卡分析链接`);
+        let tip = res.msg ? `UID:${uid}，${res.msg}` : `UID:${uid}，未获取到有效 authkey`;
+        tip += `\n请私聊发送\n${cmd} + 抽卡分析链接`;
+        e.reply(tip);
         this.setContext("logUrl");
         return true;
       }
@@ -374,7 +374,6 @@ export class ImportGcLog extends plugin {
     /** 上下文 hook 传入的是旧事件对象，当前消息和回复以 this.e 为准 */
     const current = this.e;
     const stored = this.getContext("logUrl");
-    this.finish("logUrl");
 
     if (!current.uid) {
       current.uid = current?.runtime?.user?._regUid || stored?.uid || await resolveUid(current);
@@ -382,11 +381,10 @@ export class ImportGcLog extends plugin {
     let gacha = new GachaLog(current);
     gacha.uid = current.uid;
     let param = gacha.dealUrl(current.msg);
+    /** dealUrl / checkUrl 失败时已自行回复具体原因，这里保留上下文以便重新发送链接 */
     if (!param) return;
-    if (!await gacha.checkUrl(param)) {
-      current.reply("链接错误");
-      return;
-    }
+    if (!await gacha.checkUrl(param)) return;
+    this.finish("logUrl");
     current.uid = gacha.uid || current.uid;
     current.authkey = param.authkey;
     current.region = param.region;
@@ -439,40 +437,37 @@ export class ImportGcLog extends plugin {
   }
 
   async delGachaLog() {
+    let input = String(this.e.msg || "").trim();
+    /** 输入不是确认/取消时保留上下文，方便重新回复，不会误清空等待状态 */
+    if (input !== "确认" && input !== "取消") {
+      this.e.reply("请输入确认或取消来执行相应操作");
+      return;
+    }
     this.finish("delGachaLog");
+
+    if (input === "取消") {
+      this.e.reply("已取消删除抽卡记录");
+      return;
+    }
+
     let uid = await MysInfo.getUid(this.e);
+    /** 未绑定 UID 时 MysInfo 已自行回复绑定提示 */
     if (!uid) return;
 
-    let formattedUserId = this.e.user_id;
-    let dirPath = `${process.cwd()}/data/gachaJson/${formattedUserId}/${uid}`;
-
-    console.log('用户输入消息:', this.e.msg);
-    console.log('格式化后的用户ID:', formattedUserId);
-    console.log('删除目录路径:', dirPath);
-
-    // 检查目录是否存在
-    if (fs.existsSync(dirPath)) {
-        if (this.e.msg.trim() === '确认') {
-            try {
-                // 执行删除操作
-                fs.rmdirSync(dirPath, { recursive: true });
-                this.e.reply(`UID:${uid}，删除抽卡记录成功`);
-            } catch (error) {
-                console.error('Error deleting:', error);
-                this.e.reply(`删除抽卡记录时发生错误：${error}`);
-            }
-        } else if (this.e.msg.trim() === '取消') {
-            console.log('用户取消了删除操作');
-            this.e.reply(`已取消删除抽卡记录`);
-        } else {
-            console.log('未识别的操作:', this.e.msg.trim());
-            this.e.reply(`请输入确认或取消来执行相应操作`);
-        }
-    } else {
-        console.log('目录不存在:', dirPath);
-        this.e.reply(`本地暂无UID:${uid}原神抽卡记录`);
+    let dirPath = `${process.cwd()}/data/gachaJson/${this.e.user_id}/${uid}`;
+    if (!fs.existsSync(dirPath)) {
+      this.e.reply(`本地暂无UID:${uid}原神抽卡记录`);
+      return;
     }
-}
+
+    try {
+      fs.rmSync(dirPath, { recursive: true, force: true });
+      this.e.reply(`UID:${uid}，删除抽卡记录成功`);
+    } catch (error) {
+      console.error('Error deleting:', error);
+      this.e.reply(`删除抽卡记录时发生错误：${error}`);
+    }
+  }
 
 }
 
@@ -497,13 +492,15 @@ function getServer(uid) {
 }
 
 async function dealJson(list, e) {
-  let data = {};
+  if (!Array.isArray(list) || !list.length) {
+    e.reply("提瓦特小助手抽卡记录为空，已取消覆盖");
+    return false;
+  }
 
   /** 必要字段 */
   let reqField = ["gacha_type", "item_type", "name", "time"];
-
   for (let v of reqField) {
-    if (!list[0][v]) {
+    if (!list[0]?.[v]) {
       e.reply(`json文件内容错误：缺少必要字段${v}`);
       return false;
     }
@@ -513,34 +510,56 @@ async function dealJson(list, e) {
   if (moment(list[0].time).format("x") < moment(list[list.length - 1].time).format("x")) {
     list = list.reverse();
   }
+
+  /** 四个卡池都初始化为空数组，未识别类型的记录不会落进 undefined 桶 */
+  let data = { 301: [], 302: [], 500: [], 200: [] };
   let fiveRoleList = gsCfg.getdefSet("role", "other").five;
   let fourRoleList = gsCfg.getdefSet("role", "other").four;
+  let total = 0;
   for (let val of list) {
-    if (!data[val.uigf_gacha_type]) data[val.uigf_gacha_type] = [];
-    if (!val.rank_type) {
-      if (val.item_type === "角色") {
-        let roleId = gsCfg.roleNameToID(val.name);
+    /** 与小助手返回数据的归一化逻辑保持一致：缺少 uigf_gacha_type 时按 gacha_type 归桶，400 归入集录 500 */
+    let rec = normalizeRemoteRecord(val);
+    if (!rec) continue;
+    if (!rec.rank_type) {
+      if (rec.item_type === "角色") {
+        let roleId = gsCfg.roleNameToID(rec.name);
         // 判断是否是5星
         if (roleId) {
           roleId = Number(roleId);
           if (fiveRoleList.includes(roleId)) {
-            val.rank_type = 5;
+            rec.rank_type = "5";
           } else if (fourRoleList.includes(roleId)) {
-            val.rank_type = 4;
+            rec.rank_type = "4";
           } else {
-            val.rank_type = 3;
+            rec.rank_type = "3";
           }
         }
-      } else if (val.item_type === "武器") {
-        let weapon = await Weapon.get(val.name, "gs");
+      } else if (rec.item_type === "武器") {
+        let weapon = await Weapon.get(rec.name, "gs");
         const weapons = Data.getData(weapon, "id,name,star");
         if (weapons && weapons.star) {
-          val.rank_type = weapons.star;
+          rec.rank_type = String(weapons.star);
         }
       }
     }
-
-    data[val.uigf_gacha_type].push(val);
+    /** 落盘时保留云端原始字段（uid/lang 等），并补齐归一化后的必要字段，保持与本地原格式一致 */
+    let stored = {
+      ...val,
+      gacha_type: rec.gacha_type,
+      item_id: rec.item_id,
+      count: rec.count,
+      time: rec.time,
+      name: rec.name,
+      item_type: rec.item_type,
+      rank_type: rec.rank_type,
+      id: rec.id
+    };
+    data[rec.uigf_gacha_type].push(stored);
+    total++;
+  }
+  if (!total) {
+    e.reply("提瓦特小助手返回的记录格式无法识别，已取消覆盖，避免清空本地记录");
+    return false;
   }
 
   return data;
@@ -548,11 +567,21 @@ async function dealJson(list, e) {
 
 function mergeJson(json, jsonNew) {
   function unique(arr) {
-    const res = new Map();
-    return arr.filter((a) => !res.has(a.id) && res.set(a.id, 1));
+    const res = new Set();
+    return arr.filter((a) => {
+      let id = String(a?.id ?? "");
+      if (!id || res.has(id)) return false;
+      res.add(id);
+      return true;
+    });
   }
+  /** 本地记录按时间倒序存放（新的在前）；id 为 19 位数字字符串，不能用 Number 比较 */
   return unique(json.concat(jsonNew)).sort((a, b) => {
-    return Number(b.id) - Number(a.id);
+    let ta = String(a?.time || ""), tb = String(b?.time || "");
+    if (ta !== tb) return ta < tb ? 1 : -1;
+    let ia = String(a?.id || ""), ib = String(b?.id || "");
+    if (ia.length !== ib.length) return ib.length - ia.length;
+    return ia < ib ? 1 : (ia > ib ? -1 : 0);
   });
 }
 
@@ -566,17 +595,21 @@ async function fetchAssistantGacha(uid, authkey, region) {
       Host: "www.lelaer.com",
       "Content-Type": "application/x-www-form-urlencoded"
     },
-    timeout: 10000,
+    /** node-fetch v3 不再支持 timeout 选项，改用 AbortSignal 控制超时 */
+    signal: AbortSignal.timeout(10000),
     method: "post",
     body
   };
   let json;
   try {
     let response = await fetch(url, param);
+    if (!response.ok) {
+      return { ok: false, msg: `提瓦特小助手接口返回错误 HTTP ${response.status}` };
+    }
     json = await response.json();
   } catch (err) {
     console.error(err);
-    return { ok: false, msg: "提瓦特小助手接口无法访问或返回错误" };
+    return { ok: false, msg: "提瓦特小助手接口无法访问或请求超时" };
   }
   if (!json || !json.list) {
     console.log(json);
