@@ -33,4 +33,13 @@ logger.info('仓库地址 https://github.com/Small-JiaJia/waste-plugin.git')
 logger.info('Created By 小佳佳')
 logger.info('-------------------')
 
+// 三路模式：首次全历史同步、每次开机增量更新；不注册聊天指令
+try {
+  const { startEndgameAutoSync } = await import('./Genshin/endgame/bootstrap.js')
+  startEndgameAutoSync()
+} catch (err) {
+  logger.error('[waste-plugin] 三路模式自动同步启动失败')
+  logger.error(err)
+}
+
 export { apps }
