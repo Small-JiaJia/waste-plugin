@@ -3,12 +3,12 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { cacheRoot, dataRoot, generatedRoot, outputDirs, snapshotRoot, stateFile, legacyRoot } from './paths.js'
 import { getAliothIndex, getAliothPhase, getNanokaManifest, parsePhaseEnd } from './sources.js'
-import { loadVendorData } from './legacy.js'
+import { evalGlobals, loadVendorData } from './legacy.js'
 import { abyssNewNames, theaterNewNames, stygianNewNames, aliasesForLegacyAbyssName, headerVersionFromOutput } from './naming.js'
 import { buildAbyssData } from './adapters/abyss.js'
 import { buildTheaterData } from './adapters/theater.js'
 import { buildStygianData } from './adapters/stygian.js'
-import { renderPhase } from './render.js'
+import { ensureAsset, renderPhase } from './render.js'
 
 const MODES = ['abyss', 'theater', 'stygian']
 let running = null
@@ -121,6 +121,51 @@ function writePhaseMap(abyss, theater, stygian, state) {
   fs.writeFileSync(file, JSON.stringify(map, null, 2))
 }
 
+function collectAssetPaths(mode) {
+  const paths = new Set()
+  if (mode === 'abyss') {
+    const d = evalGlobals(path.join(generatedRoot, 'abyss/database.js'), '({_Monsters,_bossguide})')
+    for (const m of Object.values(d._Monsters || {})) for (const icon of m.Icon || []) paths.add(`homdgcat-res/monster/${icon}.png`)
+    for (const g of Object.values(d._bossguide || {})) if (g.Icon) paths.add(`homdgcat-res/monster/${g.Icon}.png`)
+  } else if (mode === 'theater') {
+    const d = evalGlobals(path.join(generatedRoot, 'theater/maze.js'), '({_overall,_mons})')
+    for (const m of Object.values(d._mons || {})) if (m.Icon) paths.add(`homdgcat-res/monster/${m.Icon}.png`)
+    for (const o of d._overall || []) {
+      for (const a of [...(o.Initial || []), ...(o.Invitation || [])]) if (a.Icon) paths.add(`homdgcat-res/Avatar/${a.Icon}.png`)
+      for (const e of o.Elem || []) paths.add(`homdgcat-res/UI/${e}.png`)
+    }
+  } else if (mode === 'stygian') {
+    const d = evalGlobals(path.join(generatedRoot, 'stygian/bosschallenge.js'), '({BossChallenge_Monsters})')
+    for (const m of Object.values(d.BossChallenge_Monsters || {})) {
+      if (m.Icon) paths.add(`images/LeyLineChallenge/${m.Icon}.png`)
+      if (m.OriginalIcon) paths.add(`homdgcat-res/monster/${m.OriginalIcon}.png`)
+      for (const text of [m.Advantage, m.Disadvantage]) {
+        for (const hit of String(text || '').matchAll(/\{(\d+)\}/g)) paths.add(`homdgcat-res/UI/${hit[1]}.png`)
+      }
+    }
+    paths.add('homdgcat-res/UI/check.png')
+    paths.add('homdgcat-res/UI/close.png')
+  }
+  return [...paths]
+}
+
+async function prefetchAssets(log) {
+  let ok = 0
+  const missing = []
+  const paths = [...new Set(MODES.flatMap(mode => collectAssetPaths(mode)))]
+  let idx = 0
+  async function worker() {
+    while (idx < paths.length) {
+      const p = paths[idx++]
+      if (await ensureAsset(p)) ok++
+      else missing.push(p)
+    }
+  }
+  await Promise.all(Array.from({ length: 8 }, worker))
+  if (missing.length) log(`[waste-plugin][endgame] 素材预抓取完成，成功 ${ok}，镜像缺失 ${missing.length}（不影响渲染继续）`)
+  else log(`[waste-plugin][endgame] 素材预抓取完成，共 ${ok} 项`)
+}
+
 async function doSync({ log = console.log, maxRenders = 0 } = {}) {
   const state = readState()
   state.fingerprints = state.fingerprints || {}
@@ -134,6 +179,7 @@ async function doSync({ log = console.log, maxRenders = 0 } = {}) {
     const theater = await buildTheaterData()
     const stygian = await buildStygianData()
     writePhaseMap(abyss.generated, theater.generated, stygian.generated, state)
+    await prefetchAssets(log)
     const tasks = buildTasks()
     let rendered = 0
     for (const task of tasks) {

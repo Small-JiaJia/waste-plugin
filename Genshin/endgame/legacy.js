@@ -5,7 +5,7 @@ import { legacyRoot } from './paths.js'
 
 export function evalGlobals(file, expression) {
   const code = fs.readFileSync(file, 'utf8')
-  const ctx = {}
+  const ctx = { _computer_: { SpiralAbyssGenerationConfig: [] } }
   vm.createContext(ctx)
   vm.runInContext(`${code}\nglobalThis.__out = ${expression};`, ctx, { timeout: 10000 })
   return ctx.__out

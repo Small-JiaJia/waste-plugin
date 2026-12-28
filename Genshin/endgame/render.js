@@ -65,16 +65,9 @@ async function ensureServer() {
       const ch = u.pathname.match(/^\/gi\/CH\/(database|database_extra|maze|bosschallenge)\.js$/)
       if (ch) {
         const file = ch[1]
-        const newMode = active.mode === 'abyss' ? 'abyss' : active.mode
-        const generated = path.join(generatedRoot, newMode, file === 'bosschallenge' ? 'bosschallenge.js' : file === 'maze' ? 'maze.js' : 'database.js')
-        if (active.isNew && file !== 'database_extra' && fs.existsSync(generated)) return sendFile(res, generated)
-        if (file === 'database_extra') {
-          const extra = active.isNew && fs.existsSync(path.join(generatedRoot, newMode, 'database_extra.js'))
-            ? path.join(generatedRoot, newMode, 'database_extra.js')
-            : path.join(legacyRoot, 'gi/CH/database_extra.js')
-          return sendFile(res, extra)
-        }
-        return sendFile(res, path.join(legacyRoot, 'gi/CH', `${file}.js`))
+        const fileName = file === 'bosschallenge' ? 'bosschallenge.js' : file === 'maze' ? 'maze.js' : `${file}.js`
+        const generated = path.join(generatedRoot, active.mode, fileName)
+        return sendFile(res, fs.existsSync(generated) ? generated : path.join(legacyRoot, 'gi/CH', fileName))
       }
       const file = fileFor(u.pathname)
       if (file) return sendFile(res, file)
@@ -108,7 +101,11 @@ async function tryDownload(url) {
   } catch { return false }
 }
 
-async function downloadAsset(pathname) {
+const LEGACY_ICON_ALIASES = {
+  'homdgcat-res/monster/csc.png': 'UI_MonsterIcon_Shaman_Ice_01',
+}
+
+export async function ensureAsset(pathname) {
   if (fileFor(pathname)) return true
   const clean = pathname.replace(/^\/+/, '')
   const ext = path.extname(clean).toLowerCase()
@@ -116,6 +113,9 @@ async function downloadAsset(pathname) {
   const urls = []
   const base = path.basename(clean)
   if (clean.startsWith('homdgcat-res/monster/')) {
+    if (LEGACY_ICON_ALIASES[clean]) {
+      urls.push(`https://transform.alioth.wiki/i/gi/MonsterIcon/${LEGACY_ICON_ALIASES[clean]}.png?w=256&f=auto`)
+    }
     urls.push(`https://transform.alioth.wiki/i/gi/MonsterIcon/${base}?w=256&f=auto`)
   } else if (clean.startsWith('homdgcat-res/Avatar/')) {
     urls.push(`https://transform.alioth.wiki/i/gi/AvatarIcon/${base}?w=256&f=auto`)
@@ -138,11 +138,13 @@ async function downloadAsset(pathname) {
 
 async function getBrowser() {
   if (browser?.connected) return browser
+  browser = null
   if (!process.env.ENDGAME_STANDALONE && globalThis.logger) {
     try {
       const mod = await import('../../../../lib/puppeteer/puppeteer.js')
-      const b = await mod.default.browserInit()
-      if (b) { browser = b; return browser }
+      let b = await mod.default.browserInit()
+      if (b && !b.connected) b = await mod.default.restart(true)
+      if (b?.connected) { browser = b; return browser }
     } catch (err) {
       globalThis.logger?.warn?.(`[waste-plugin][endgame] 复用 Yunzai 渲染器失败，降级独立浏览器：${err.message}`)
     }
@@ -158,13 +160,26 @@ async function getBrowser() {
 export async function renderPhase({ mode, phaseName, selector, isNew, headerVersion, outputPath }) {
   await ensureServer()
   active = { mode, phase: selector, isNew, headerVersion }
-  const b = await getBrowser()
   for (let attempt = 0; attempt < 4; attempt++) {
-    const page = await b.newPage()
+    let page
+    let b = null
+    try {
+      b = await getBrowser()
+      page = await b.newPage()
+    } catch (err) {
+      browser = null
+      await new Promise(r => setTimeout(r, 400))
+      if (attempt === 3) throw err
+      continue
+    }
     const failed = new Set()
     const pageErrors = []
     const consoleLogs = []
     page.on('pageerror', err => pageErrors.push(err.message))
+    if (process.env.ENDGAME_DEBUG) {
+      page.on('error', err => console.log(`[endgame debug] PAGE CRASH ${mode} ${phaseName}: ${err.message}`))
+      page.on('close', () => console.log(`[endgame debug] PAGE CLOSED ${mode} ${phaseName}`))
+    }
     page.on('console', msg => {
       if (msg.type() === 'error') pageErrors.push(msg.text())
       if (process.env.ENDGAME_DEBUG) consoleLogs.push(`${msg.type()}: ${msg.text()}`)
@@ -203,9 +218,12 @@ export async function renderPhase({ mode, phaseName, selector, isNew, headerVers
       const pending = [...failed].filter(p => /\.(png|jpe?g|webp|ico|gif|woff2?|ttf)$/i.test(p))
       if (pending.length) {
         let got = 0
-        for (const p of pending) if (await downloadAsset(p)) got++
-        await page.close()
-        if (got > 0) continue
+        for (const p of pending) if (await ensureAsset(p)) got++
+        if (process.env.ENDGAME_DEBUG) console.log(`[endgame debug] pending assets ${JSON.stringify(pending)} downloaded=${got}`)
+        if (got > 0) {
+          await page.close()
+          continue
+        }
       }
       await page.addStyleTag({ content: 'body.bg{background-size:1706px auto !important;background-position:50% -19.33px !important;} ::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important;} *{scrollbar-width:none !important;}' + (mode === 'theater' ? ' .card_toggle{display:block !important;}' : '') })
       await new Promise(r => setTimeout(r, 300))
@@ -220,7 +238,10 @@ export async function renderPhase({ mode, phaseName, selector, isNew, headerVers
       fs.renameSync(tmp, outputPath)
       return { outputPath, bytes: buf.length }
     } catch (err) {
-      await page.close().catch(() => {})
+      await page?.close().catch(() => {})
+      if (!b?.connected) browser = null
+      if (process.env.ENDGAME_DEBUG) console.error(`[endgame debug] render retry ${mode} ${phaseName}: ${err.message}`)
+      await new Promise(r => setTimeout(r, 400))
       if (attempt === 3) throw err
     }
   }
