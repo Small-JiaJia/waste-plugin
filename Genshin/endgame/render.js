@@ -103,6 +103,7 @@ async function tryDownload(url) {
 
 const LEGACY_ICON_ALIASES = {
   'homdgcat-res/monster/csc.png': 'UI_MonsterIcon_Shaman_Ice_01',
+  'homdgcat-res/monster/esc.png': 'UI_MonsterIcon_Shaman_Electric_01',
 }
 
 export async function ensureAsset(pathname) {

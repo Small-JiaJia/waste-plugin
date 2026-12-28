@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { cacheRoot, dataRoot, generatedRoot, outputDirs, snapshotRoot, stateFile, legacyRoot } from './paths.js'
+import { assetsRoot, cacheRoot, dataRoot, generatedRoot, outputDirs, snapshotRoot, stateFile, legacyRoot } from './paths.js'
 import { getAliothIndex, getAliothPhase, getNanokaManifest, parsePhaseEnd } from './sources.js'
 import { evalGlobals, loadVendorData } from './legacy.js'
 import { abyssNewNames, theaterNewNames, stygianNewNames, aliasesForLegacyAbyssName, headerVersionFromOutput } from './naming.js'
@@ -11,11 +11,17 @@ import { buildStygianData } from './adapters/stygian.js'
 import { ensureAsset, renderPhase } from './render.js'
 
 const MODES = ['abyss', 'theater', 'stygian']
+const STATE_VERSION = 2
+const ADAPTER_VERSION = 2
+const RENDER_VERSION = '2026-12-28-fingerprint-1'
+const RECENT_WINDOW_MS = 30 * 24 * 3600 * 1000
+const RECENT_REVALIDATE_MS = 6 * 3600 * 1000
+const MISSING_RETRY_MS = 24 * 3600 * 1000
 let running = null
 let firstModeReady = {}
 
 function readState() {
-  try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')) } catch { return { version: 1, fingerprints: {}, checkedAt: null, successAt: null, phases: {} } }
+  try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')) } catch { return { version: STATE_VERSION, fingerprints: {}, checkedAt: null, successAt: null, phases: {} } }
 }
 
 function writeState(state) {
@@ -31,24 +37,46 @@ function hash(data) {
 
 async function fetchAllHistory(state, log) {
   const all = {}
+  const changedModes = new Set()
+  state.phases = state.phases || {}
+  state.indexFingerprint = state.indexFingerprint || {}
+  const nowMs = Date.now()
   for (const mode of MODES) {
     const index = await getAliothIndex(mode, { force: true })
     all[mode] = index.Phases
+    const indexHash = hash(index)
+    const indexChanged = !state.indexFingerprint[mode] || state.indexFingerprint[mode] !== indexHash
+    if (indexChanged) changedModes.add(mode)
     const phasesDir = path.join(snapshotRoot, mode)
     fs.mkdirSync(phasesDir, { recursive: true })
     for (const meta of index.Phases) {
       const key = `${mode}:${meta._id}`
+      const prev = state.phases[key]
+      const snapshot = path.join(phasesDir, `${meta._id}.json`)
+      const metaChanged = !prev || prev.time !== meta.Time || prev.ver !== meta.Ver
       const end = parsePhaseEnd(meta.Time)
-      const recent = end && end.getTime() >= Date.now() - 30 * 24 * 3600 * 1000
-      const isNew = !state.phases?.[key] || recent
-      const phase = await getAliothPhase(mode, meta._id, { force: isNew })
-      state.phases = state.phases || {}
-      state.phases[key] = { time: meta.Time, ver: meta.Ver, hash: hash(phase) }
-      fs.writeFileSync(path.join(phasesDir, `${meta._id}.json`), JSON.stringify(phase))
-      if (isNew) log?.(`[waste-plugin][endgame] 拉取 ${mode}/${meta._id} ${meta.Ver} ${meta.Time}`)
+      const recent = end && end.getTime() >= nowMs - RECENT_WINDOW_MS
+      const lastFetched = prev?.fetchedAt ? Date.parse(prev.fetchedAt) : 0
+      const dueRevalidate = recent && (!lastFetched || nowMs - lastFetched >= RECENT_REVALIDATE_MS)
+      const needFetch = metaChanged || !fs.existsSync(snapshot) || dueRevalidate
+      const phase = await getAliothPhase(mode, meta._id, { force: needFetch })
+      const newHash = hash(phase)
+      const changed = metaChanged || !prev || prev.hash !== newHash
+      if (changed) {
+        changedModes.add(mode)
+        log?.(`[waste-plugin][endgame] ${prev ? '更新' : '新增'} ${mode}/${meta._id} ${meta.Ver} ${meta.Time}`)
+      }
+      if (needFetch) fs.writeFileSync(snapshot, JSON.stringify(phase))
+      state.phases[key] = {
+        time: meta.Time,
+        ver: meta.Ver,
+        hash: newHash,
+        fetchedAt: needFetch ? new Date(nowMs).toISOString() : (prev?.fetchedAt || new Date(nowMs).toISOString()),
+      }
     }
+    state.indexFingerprint[mode] = indexHash
   }
-  return all
+  return { all, changedModes }
 }
 
 async function renderIfNeeded(task, state, log) {
@@ -71,8 +99,15 @@ async function renderIfNeeded(task, state, log) {
   return { skipped: false }
 }
 
-function buildTasks() {
+function buildTasks(state) {
   const tasks = []
+  const modeHashes = {}
+  for (const mode of MODES) {
+    const phaseHashes = Object.fromEntries(
+      Object.entries(state.phases || {}).filter(([key]) => key.startsWith(`${mode}:`)),
+    )
+    modeHashes[mode] = hash({ renderVersion: RENDER_VERSION, phases: phaseHashes })
+  }
   // 深渊：旧 vendor 数据回放 + 新期 Alioth 适配
   const abyssOld = loadVendorData('database.js', '_SpiralAbyssSchedule').map(x => x.Name)
   const seen = new Set()
@@ -80,23 +115,49 @@ function buildTasks() {
     for (const alias of aliasesForLegacyAbyssName(name)) {
       if (seen.has(alias)) continue
       seen.add(alias)
-      tasks.push({ mode: 'abyss', outputName: alias, selector: name, isNew: false, hash: 'vendor' })
+      tasks.push({
+        mode: 'abyss', outputName: alias, selector: name, isNew: false,
+        hash: hash({ modeHash: modeHashes.abyss, selector: name, outputName: alias }),
+      })
     }
   }
   const abyssNew = loadGeneratedPhaseNames('abyss')
   for (const [name, meta] of Object.entries(abyssNew)) {
-    tasks.push({ mode: 'abyss', outputName: name, selector: name, isNew: true, hash: meta.hash })
+    tasks.push({
+      mode: 'abyss', outputName: name, selector: name, isNew: true,
+      hash: hash({ modeHash: modeHashes.abyss, phaseHash: meta.hash, name }),
+    })
   }
   // 剧诗：旧 vendor + 新期
   const theaterOld = loadVendorData('maze.js', '_plane').map(x => x.Ver)
-  for (const name of theaterOld) tasks.push({ mode: 'theater', outputName: name, selector: name, isNew: false, hash: 'vendor' })
+  for (const name of theaterOld) {
+    tasks.push({
+      mode: 'theater', outputName: name, selector: name, isNew: false,
+      hash: hash({ modeHash: modeHashes.theater, selector: name }),
+    })
+  }
   const theaterNew = loadGeneratedPhaseNames('theater')
-  for (const [name, meta] of Object.entries(theaterNew)) tasks.push({ mode: 'theater', outputName: name, selector: name, isNew: true, hash: meta.hash })
+  for (const [name, meta] of Object.entries(theaterNew)) {
+    tasks.push({
+      mode: 'theater', outputName: name, selector: name, isNew: true,
+      hash: hash({ modeHash: modeHashes.theater, phaseHash: meta.hash, name }),
+    })
+  }
   // 幽境：旧 vendor + 新期
   const styOld = loadVendorData('bosschallenge.js', 'BossChallenge_Schedule').map(x => x.Ver)
-  for (const name of styOld) tasks.push({ mode: 'stygian', outputName: name, selector: name, isNew: false, hash: 'vendor' })
+  for (const name of styOld) {
+    tasks.push({
+      mode: 'stygian', outputName: name, selector: name, isNew: false,
+      hash: hash({ modeHash: modeHashes.stygian, selector: name }),
+    })
+  }
   const styNew = loadGeneratedPhaseNames('stygian')
-  for (const [name, meta] of Object.entries(styNew)) tasks.push({ mode: 'stygian', outputName: name, selector: name, isNew: true, hash: meta.hash })
+  for (const [name, meta] of Object.entries(styNew)) {
+    tasks.push({
+      mode: 'stygian', outputName: name, selector: name, isNew: true,
+      hash: hash({ modeHash: modeHashes.stygian, phaseHash: meta.hash, name }),
+    })
+  }
   return tasks
 }
 
@@ -149,51 +210,78 @@ function collectAssetPaths(mode) {
   return [...paths]
 }
 
-async function prefetchAssets(log) {
-  let ok = 0
-  const missing = []
-  const paths = [...new Set(MODES.flatMap(mode => collectAssetPaths(mode)))]
+function assetExists(pathname) {
+  return fs.existsSync(path.join(assetsRoot, pathname)) || fs.existsSync(path.join(legacyRoot, pathname))
+}
+
+async function prefetchAssets(paths, log) {
+  let downloaded = 0
+  const stillMissing = []
   let idx = 0
   async function worker() {
     while (idx < paths.length) {
       const p = paths[idx++]
-      if (await ensureAsset(p)) ok++
-      else missing.push(p)
+      if (await ensureAsset(p)) downloaded++
+      else stillMissing.push(p)
     }
   }
   await Promise.all(Array.from({ length: 8 }, worker))
-  if (missing.length) log(`[waste-plugin][endgame] 素材预抓取完成，成功 ${ok}，镜像缺失 ${missing.length}（不影响渲染继续）`)
-  else log(`[waste-plugin][endgame] 素材预抓取完成，共 ${ok} 项`)
+  if (downloaded > 0) log?.(`[waste-plugin][endgame] 素材补齐 ${downloaded} 项`)
+  if (stillMissing.length) log?.(`[waste-plugin][endgame] 镜像仍缺失 ${stillMissing.length} 项（不影响渲染）`)
+  return { downloaded, stillMissing }
+}
+
+function generatedReady() {
+  return ['abyss/database.js', 'abyss/database_extra.js', 'theater/maze.js', 'stygian/bosschallenge.js', 'phase-map.json']
+    .every(name => fs.existsSync(path.join(generatedRoot, name)))
 }
 
 async function doSync({ log = console.log, maxRenders = 0 } = {}) {
   const state = readState()
+  state.version = STATE_VERSION
   state.fingerprints = state.fingerprints || {}
+  state.missingAssets = state.missingAssets || {}
   state.checkedAt = new Date().toISOString()
   writeState(state)
-  log('[waste-plugin][endgame] 开始同步三路数据源')
+  log('[waste-plugin][endgame] 检查三路数据源')
   try {
     await getNanokaManifest({ force: true }).catch(() => {})
-    await fetchAllHistory(state, log)
-    const abyss = await buildAbyssData()
-    const theater = await buildTheaterData()
-    const stygian = await buildStygianData()
-    writePhaseMap(abyss.generated, theater.generated, stygian.generated, state)
-    await prefetchAssets(log)
-    const tasks = buildTasks()
+    const { changedModes } = await fetchAllHistory(state, log)
+    const needBuild = changedModes.size > 0 || !generatedReady() || state.adapterVersion !== ADAPTER_VERSION
+    if (needBuild) {
+      const abyss = await buildAbyssData()
+      const theater = await buildTheaterData()
+      const stygian = await buildStygianData()
+      writePhaseMap(abyss.generated, theater.generated, stygian.generated, state)
+      state.adapterVersion = ADAPTER_VERSION
+      writeState(state)
+    }
+    const assetPaths = [...new Set(MODES.flatMap(mode => collectAssetPaths(mode)))]
+    const now = Date.now()
+    const missingOnDisk = assetPaths.filter(p => !assetExists(p))
+    const candidates = missingOnDisk.filter(p => {
+      const last = Date.parse(state.missingAssets[p] || '')
+      return needBuild || !last || now - last >= MISSING_RETRY_MS
+    })
+    if (candidates.length) {
+      const { stillMissing } = await prefetchAssets(candidates, log)
+      for (const p of candidates) delete state.missingAssets[p]
+      for (const p of stillMissing) state.missingAssets[p] = new Date(now).toISOString()
+      writeState(state)
+    }
+    const tasks = buildTasks(state)
     let rendered = 0
     for (const task of tasks) {
       if (maxRenders && rendered >= maxRenders) break
       const r = await renderIfNeeded(task, state, log)
       if (!r.skipped) rendered++
-      if (!firstModeReady[task.mode]) {
-        firstModeReady[task.mode] = true
-      }
+      if (!firstModeReady[task.mode]) firstModeReady[task.mode] = true
     }
+    delete state.lastError
     state.successAt = new Date().toISOString()
     writeState(state)
     log(`[waste-plugin][endgame] 同步完成，本次渲染 ${rendered} 张`)
-    return { rendered, tasks: tasks.length }
+    return { rendered, tasks: tasks.length, changedModes: [...changedModes] }
   } catch (err) {
     state.lastError = String(err?.stack || err)
     writeState(state)
