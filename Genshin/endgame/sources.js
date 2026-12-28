@@ -32,12 +32,21 @@ function writeJson(file, data) {
   fs.renameSync(tmp, file)
 }
 
-export async function getAliothPage(pathname, { force = false } = {}) {
+function cacheFresh(file, ttlMs) {
+  if (!ttlMs) return true
+  try {
+    return Date.now() - fs.statSync(file).mtimeMs < ttlMs
+  } catch {
+    return false
+  }
+}
+
+export async function getAliothPage(pathname, { force = false, ttlMs = 0 } = {}) {
   const key = pathname.replace(/^\/+/, '').replace(/[^\w./-]/g, '_')
   const file = cacheFile('alioth', `${key}.json`)
   if (!force) {
     const cached = readJson(file)
-    if (cached) return cached
+    if (cached && cacheFresh(file, ttlMs)) return cached
   }
   const html = await fetchText(`${ALIOTH}${pathname}`)
   const top = decodeNuxt(html)
@@ -45,15 +54,15 @@ export async function getAliothPage(pathname, { force = false } = {}) {
   return top
 }
 
-export async function getAliothIndex(mode, { force = false } = {}) {
-  const top = await getAliothPage(`/gi/${mode}`, { force })
+export async function getAliothIndex(mode, { force = false, ttlMs = 0 } = {}) {
+  const top = await getAliothPage(`/gi/${mode}`, { force, ttlMs })
   const index = top?.data?.[`gi:ch:${mode}:index`]
   if (!index?.Phases?.length) throw new Error(`Alioth ${mode} 索引为空`)
   return index
 }
 
-export async function getAliothPhase(mode, id, { force = false } = {}) {
-  const top = await getAliothPage(`/gi/${mode}/${id}`, { force })
+export async function getAliothPhase(mode, id, { force = false, ttlMs = 0 } = {}) {
+  const top = await getAliothPage(`/gi/${mode}/${id}`, { force, ttlMs })
   const phase = top?.data?.[`gi:ch:${mode}:index:phase:${id}`]
   if (!phase) throw new Error(`Alioth ${mode}/${id} 期数据为空`)
   return phase
@@ -66,22 +75,22 @@ export async function getAliothMonster(id, { force = false } = {}) {
   return main
 }
 
-export async function getNanokaManifest({ force = false } = {}) {
+export async function getNanokaManifest({ force = false, ttlMs = 0 } = {}) {
   const file = cacheFile('nanoka', 'manifest.json')
   if (!force) {
     const cached = readJson(file)
-    if (cached?.gi?.latest) return cached
+    if (cached?.gi?.latest && cacheFresh(file, ttlMs)) return cached
   }
   const manifest = await fetchJson(`${NANOKA}/manifest.json`)
   writeJson(file, manifest)
   return manifest
 }
 
-export async function getNanokaJson(relPath, { force = false } = {}) {
+export async function getNanokaJson(relPath, { force = false, ttlMs = 0 } = {}) {
   const file = cacheFile('nanoka', relPath.replace(/^\/+/, '').replace(/[^\w./-]/g, '_') + '.json')
   if (!force) {
     const cached = readJson(file)
-    if (cached) return cached
+    if (cached && cacheFresh(file, ttlMs)) return cached
   }
   const data = await fetchJson(`${NANOKA}/${relPath.replace(/^\/+/, '')}`)
   writeJson(file, data)

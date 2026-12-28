@@ -1,0 +1,33 @@
+# waste-plugin 默认配置
+# 请勿直接修改本文件（插件更新可能覆盖）；个人配置写入同目录 config.yaml，
+# 在锅巴面板保存时会自动生成 config.yaml，未填写的项始终回退到本文件默认值。
+
+# 角色列表（幻想真境剧诗 / 我见奇旅）
+# source 为【纯净单选】：选哪个就只请求哪个数据源，不做跨源补数据或失败自动切换：
+#   1 = NanokaCc（默认）
+#       原神：汇总 rolecombat.json + 中文详情 zh/rolecombat/<期>.json（含怪物/Boss 情报）
+#       星铁：内置官方版本→期次目录（Nanoka 索引无官方版本字段）+ zh/odyssey/<期>.json
+#   2 = Alioth
+#       原神：alioth theater 索引 + 期次详情（含怪物文本）
+#       星铁：alioth sr/odyssey 索引（动态版本映射/开放时间）+ 期次详情 Roster
+roleList:
+  # 原神 · #202407幻想角色列表（priority 5，高于 miao-plugin profile 的 50）
+  genshin:
+    # 角色数据源（纯净单选）：1=NanokaCc，2=Alioth
+    source: 1
+    # false 时本插件不处理该指令，继续回落到 miao-plugin
+    enable: true
+    # 响应优先级，数字越小越先响应；修改后需重启生效
+    priority: 5
+    # 练度统计等级门槛，仅展示该等级及以上角色（开幕试用补卡固定 80 级）
+    minLevel: 70
+    # 出图精度百分比（100~200，140 对应渲染 scale=1.4）
+    renderScale: 140
+  # 星铁 · *5.0奇旅角色列表
+  starRail:
+    # 角色数据源（纯净单选）：1=NanokaCc HSR，2=Alioth SR
+    source: 1
+    enable: true
+    priority: 5
+    minLevel: 70
+    renderScale: 140

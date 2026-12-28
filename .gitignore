@@ -33,10 +33,25 @@ config/alias/*.yaml
 config/version/*.yaml
 resources/version/*.yaml
 
-# 本地方案/验证文档与测试草稿
+# 本地文档 / AI 研究资料 / 界面预览与截图产物
 docs/
 .workbuddy/
 .ui-preview/
+.screenshots/
+
+# 临时校验脚本与草稿（一次性验证入口等）
+.tmp/
+.tmp-*
+*.tmp.js
+*.tmp.mjs
+
+# 测试：仅本地保留，不纳入版本库（已入库文件需先 git rm --cached）
+test/
+tests/
+__tests__/
+*.test.js
+*.test.mjs
+*.spec.js
 
 # 三路模式运行产物（首次启动后自动生成）
 /resources/genshin/深境螺旋/

@@ -13,6 +13,7 @@
     "lodash": "*",
     "moment": "*",
     "path": "*",
-    "sharp": "*"
-    }
+    "sharp": "*",
+    "yaml": "^2.7.0"
+  }
 }
