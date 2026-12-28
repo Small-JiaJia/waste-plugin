@@ -1,0 +1,55 @@
+# 依赖
+node_modules/
+
+# 日志与诊断
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.pid
+*.seed
+*.pid.lock
+
+# 运行时数据（Yunzai/插件的缓存、快照与状态）
+data/
+dump.rdb
+
+# 临时目录与构建产物
+temp/
+.temp/
+.cache/
+coverage/
+.nyc_output/
+dist/
+*.tgz
+*.tmp
+
+# 本地环境与配置
+.env
+.env.*
+config/config.yaml
+config/alias/*.yaml
+config/version/*.yaml
+resources/version/*.yaml
+
+# 本地方案/验证文档与测试草稿
+docs/
+.workbuddy/
+.ui-preview/
+
+# 三路模式运行产物（首次启动后自动生成）
+/resources/genshin/深境螺旋/
+/resources/genshin/幻想真境剧诗/
+/resources/genshin/幽境危战/
+/resources/genshin/endgame/generated/
+/resources/genshin/endgame/cache/
+# 素材缓存：已入库的种子素材仍由 git 跟踪，后续运行时下载的新素材不提交
+/resources/genshin/endgame/assets/
+
+# 编辑器与系统杂项
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.claude/
