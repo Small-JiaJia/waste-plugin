@@ -39,10 +39,15 @@
 
 <div class="head-box">
   <div class="title">{{if title}}{{title}}{{else}}{{isSr?'*':'#'}}{{isRole?'幻想角色列表':'面板练度统计'}}{{/if}}</div>
-  <div class="label">UID:{{uid}} 共{{avatars.length}}名角色</div>
+  <div class="label">UID:{{uid}} 共{{totalCount != null ? totalCount : avatars.length}}名角色</div>
 </div>
 <div id="profile-stat">
   <div class="cont">
+    {{set tables = (multiAvatars && multiAvatars.length) ? [avatars, multiAvatars] : [avatars]}}
+    {{each tables table ti}}
+    {{if ti === 1}}
+    <div class="multi-title">多命途形态角色（开拓者 / 三月七）</div>
+    {{/if}}
     <div class="cont-table">
       <div class="avatar tr thead">
         <div class="td-idx">#</div>
@@ -66,7 +71,7 @@
         <div class="td-artis">{{isSr?'遗器':'圣遗物'}}</div>
         {{/if}}
       </div>
-      {{each avatars avatar idx}}
+      {{each table avatar idx}}
       {{set talent = avatar.talent}}
       {{set weapon = avatar.weapon}}
       {{set tk = isSr?['a','e','q','t']:['a','e','q']}}
@@ -160,6 +165,7 @@
       </div>
       {{/each}}
     </div>
+    {{/each}}
 
     <div class="cont-notice">
       {{set ut = updateTime }}

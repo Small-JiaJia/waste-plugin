@@ -20,7 +20,7 @@
  *     monsterInfo: string        // 可选，各幕怪物名称文本（所选数据源自带）
  *   }
  */
-import { getAliothIndex, getAliothPhase, getNanokaManifest, getNanokaJson } from '../endgame/sources.js'
+import { getAliothIndex, getAliothPhase, getAliothMonster, getNanokaManifest, getNanokaJson } from '../endgame/sources.js'
 import { loadVendorData } from '../endgame/legacy.js'
 
 /**
@@ -105,29 +105,40 @@ function cleanMonsterName(name) {
 
 /**
  * 用 alioth 期次的 Boss / Arcana 预览 + vendor 怪物名，
- * 还原 miao 版「第三幕/第六幕/第八幕/第十幕/圣牌挑战 I/II」怪物文本。
+ * 还原 miao 版「第三幕/第六幕/第八幕/第十幕/圣牌挑战 I/II」怪物文本（含限时）。
+ * vendor 字典缺新怪物名时回退到 alioth 怪物详情页（落盘缓存，避免漏幕）。
  */
-function buildAliothMonsterInfo(phase) {
+async function buildAliothMonsterInfo(phase) {
   const mons = getMonsterNameMap()
   const lines = []
-  const addLine = (label, monsterList) => {
+  const addLine = async (label, entry) => {
     const names = []
-    for (const m of monsterList || []) {
-      const name = cleanMonsterName(mons[m.ID]?.Name)
+    for (const m of entry?.Monsters || []) {
+      let name = cleanMonsterName(mons[m.ID]?.Name)
+      if (!name) {
+        try {
+          const detail = await getAliothMonster(m.ID)
+          name = cleanMonsterName(detail?.Name)
+        } catch (err) {
+          globalThis.logger?.debug?.(`[幻想角色列表] Alioth 怪物 ${m.ID} 名称获取失败：${err?.message || err}`)
+        }
+      }
       if (name && !names.includes(name)) names.push(name)
     }
-    if (names.length) lines.push(`${label}：${names.join('、')}`)
+    if (!names.length) return
+    const time = entry?.Time ? `（${entry.Time}）` : ''
+    lines.push(`${label}：${names.join('、')}${time}`)
   }
 
   const bossLabels = ['第三幕', '第六幕', '第八幕', '第十幕']
-  ;(phase?.Boss || []).slice(0, 4).forEach((boss, i) => {
-    addLine(bossLabels[i], boss?.Monsters)
-  })
+  for (let i = 0; i < Math.min(4, (phase?.Boss || []).length); i++) {
+    await addLine(bossLabels[i], phase.Boss[i])
+  }
 
   const arcanaLabels = ['圣牌挑战 I', '圣牌挑战 II']
-  ;(phase?.Arcana || []).slice(0, 2).forEach((arcana, i) => {
-    addLine(arcanaLabels[i], arcana?.Monsters)
-  })
+  for (let i = 0; i < Math.min(2, (phase?.Arcana || []).length); i++) {
+    await addLine(arcanaLabels[i], phase.Arcana[i])
+  }
 
   return lines.join('\n')
 }
@@ -176,6 +187,14 @@ function pickNanokaEntry(all, year, month) {
   return fallbackKey ? { key: fallbackKey, item: all[fallbackKey] } : null
 }
 
+/** 幕序中文标签（与 miao 文案一致：第三幕 / 第六幕 / 第八幕 / 第十幕） */
+const NANOKA_ROOM_LABELS = {
+  3: '第三幕',
+  6: '第六幕',
+  8: '第八幕',
+  10: '第十幕'
+}
+
 /**
  * 从 NanokaCc 中文期次详情 difficulty_config 提取各 Boss 幕怪物情报。
  * 取最高难度（key 数字最大）的 room，输出所有带怪物预览 / Boss 标题的幕，
@@ -198,7 +217,8 @@ function buildNanokaMonsterInfo(detail) {
       .filter(Boolean))]
     const title = cleanMonsterName(room?.title)
     if (!names.length && !title) continue
-    lines.push(`第${roomNo}幕：${names.length ? names.join('、') : title}`)
+    const label = NANOKA_ROOM_LABELS[Number(roomNo)] || `第${roomNo}幕`
+    lines.push(`${label}：${names.length ? names.join('、') : title}`)
   }
   return lines.join('\n')
 }
@@ -260,7 +280,7 @@ async function getAliothSchedule(year, month) {
     // alioth 短 ID 与 miao/hakush 一致，需要 +10000000 转完整角色 ID
     initialIds: (phase.Initial || []).map((item) => item.ID + 10000000),
     invitationIds: (phase.Invitation || []).map((item) => item.ID + 10000000),
-    monsterInfo: buildAliothMonsterInfo(phase)
+    monsterInfo: await buildAliothMonsterInfo(phase)
   }
 }
 

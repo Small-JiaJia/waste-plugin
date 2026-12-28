@@ -372,6 +372,14 @@
   opacity: 0.7;
   background: rgba(50, 50, 50, 0.2);
 }
+.cont .multi-title {
+  margin-top: 12px;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.5);
+  color: #d3bc8e;
+  font-weight: bold;
+  text-align: left;
+}
 .cont-notice {
   background: rgba(0, 0, 0, 0.7);
   font-size: 13px;

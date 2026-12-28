@@ -12,13 +12,9 @@ const num = (v, min, max, dft) => {
 }
 
 /** 锅巴表单项：field 用点号表示嵌套配置 */
-const sourceOptionsGi = [
-  { label: '1 · NanokaCc（默认，含中文怪物/Boss 详情）', value: 1 },
-  { label: '2 · Alioth（仅 Alioth theater 数据）', value: 2 }
-]
-const sourceOptionsSr = [
-  { label: '1 · NanokaCc HSR（默认，内置 5.0→4001 版本目录）', value: 1 },
-  { label: '2 · Alioth SR（动态版本映射与开放时间）', value: 2 }
+const sourceOptions = [
+  { label: '1.NanokaCc', value: 1 },
+  { label: '2.Alioth', value: 2 }
 ]
 
 const schemas = [
@@ -27,8 +23,8 @@ const schemas = [
     field: 'roleList.genshin.source',
     label: '角色数据源',
     component: 'Select',
-    bottomHelpMessage: '纯净单选：选哪个就只用哪个源，不跨源补数据或自动切换；对应 miao wiki.yaml 的 roleCharInfoSource',
-    componentProps: { options: sourceOptionsGi }
+    bottomHelpMessage: '纯净单选，选定后仅使用该数据源',
+    componentProps: { options: sourceOptions }
   },
   {
     field: 'roleList.genshin.enable',
@@ -63,8 +59,8 @@ const schemas = [
     field: 'roleList.starRail.source',
     label: '角色数据源',
     component: 'Select',
-    bottomHelpMessage: '纯净单选：Nanoka 用内置官方版本目录，Alioth 用动态 Ver 映射；选定后不再请求另一源',
-    componentProps: { options: sourceOptionsSr }
+    bottomHelpMessage: '纯净单选，选定后仅使用该数据源',
+    componentProps: { options: sourceOptions }
   },
   {
     field: 'roleList.starRail.enable',

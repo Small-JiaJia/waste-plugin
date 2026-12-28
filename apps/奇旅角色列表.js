@@ -147,6 +147,42 @@ export class odysseyRoleList extends plugin {
     })
   }
 
+  /** 是否为多命途形态角色：开拓者（穹/星）与三月七，同一角色拥有多个命途形态 */
+  isMultiPathAvatar(id) {
+    const char = Character.get(id, 'sr')
+    return !!char && (char.isTrailblazer || char.meta?.key === 'mar7th')
+  }
+
+  /** 多命途形态角色展示名：开拓者统一「开拓者·命途」，三月七补齐「三月七·命途」 */
+  multiPathName(id) {
+    const char = Character.get(id, 'sr')
+    if (!char) return ''
+    const path = char.weapon || ''
+    if (char.isTrailblazer) return path ? `开拓者·${path}` : '开拓者'
+    return path ? `三月七·${path}` : '三月七'
+  }
+
+  /**
+   * 拆分普通角色与多命途形态角色，模板中分区展示（普通列表在上，多命途形态列表在下）。
+   * multiCharCount 为多命途角色本体数：同一角色的多个命途形态只计 1 名。
+   */
+  splitMultiPathAvatars(avatars) {
+    const normal = []
+    const multi = []
+    const multiKeys = new Set()
+    for (const avatar of avatars || []) {
+      if (this.isMultiPathAvatar(avatar.id)) {
+        const char = Character.get(avatar.id, 'sr')
+        multiKeys.add(char?.meta?.key || avatar.id)
+        const label = this.multiPathName(avatar.id)
+        multi.push({ ...avatar, abbr: label || avatar.abbr || avatar.name })
+      } else {
+        normal.push(avatar)
+      }
+    }
+    return { normal, multi, multiCharCount: multiKeys.size }
+  }
+
   /** 期次概要文本 */
   buildSummaryText(schedule) {
     const charName = (id) => Character.get(id, 'sr')?.name
@@ -284,7 +320,9 @@ export class odysseyRoleList extends plugin {
       return true
     }
 
-    const faceChar = Character.get(player.face, 'sr') || Character.get(avatarRet[0]?.id, 'sr')
+    const { normal, multi, multiCharCount } = this.splitMultiPathAvatars(avatarRet)
+
+    const faceChar = Character.get(player.face, 'sr') || Character.get((normal[0] || multi[0])?.id, 'sr')
     const imgs = faceChar?.imgs || {}
     const face = {
       banner: imgs.banner,
@@ -319,7 +357,9 @@ export class odysseyRoleList extends plugin {
       face,
       mode: 'stat',
       week: now.getDay(),
-      avatars: avatarRet,
+      avatars: normal,
+      multiAvatars: multi,
+      totalCount: normal.length + multiCharCount,
       game: 'sr',
       pluginName: 'waste-plugin'
     }, { e, scale })
