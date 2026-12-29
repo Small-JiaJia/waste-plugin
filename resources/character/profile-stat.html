@@ -75,6 +75,7 @@
       {{set talent = avatar.talent}}
       {{set weapon = avatar.weapon}}
       {{set tk = isSr?['a','e','q','t']:['a','e','q']}}
+      {{set nameText = avatar.abbr || avatar.name}}
       <div class="avatar tr">
         <div class="td td-idx  star{{avatar.star}}">{{idx+1}}</div>
         <div class="td td-name  star{{avatar.star}}">
@@ -83,7 +84,7 @@
               <span class="img" style="background-image:url('{{_miao_path}}{{avatar.face}}')"></span>
             </div>
 
-            <span class="item-name">{{avatar.abbr||avatar.name}}</span>
+            <span class="item-name{{nameText.length > 4 ? ' long-name' : ''}}">{{nameText}}</span>
           </div>
         </div>
         <div class="td td-lv">{{avatar.level}}</div>
