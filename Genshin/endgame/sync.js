@@ -12,6 +12,7 @@ import { ensureAsset, renderPhase } from './render.js'
 
 const MODES = ['abyss', 'theater', 'stygian']
 const STATE_VERSION = 2
+const FINGERPRINT_VERSION = 2
 const ADAPTER_VERSION = 2
 const RENDER_VERSION = '2026-12-28-fingerprint-1'
 const RECENT_WINDOW_MS = 30 * 24 * 3600 * 1000
@@ -99,12 +100,16 @@ async function renderIfNeeded(task, state, log) {
   return { skipped: false }
 }
 
-function buildTasks(state) {
+export function buildTasks(state) {
   const tasks = []
   const modeHashes = {}
   for (const mode of MODES) {
+    // 指纹只取期次内容字段；fetchedAt 是复查时间，进入指纹会导致每次重验证都触发全模式重渲染
     const phaseHashes = Object.fromEntries(
-      Object.entries(state.phases || {}).filter(([key]) => key.startsWith(`${mode}:`)),
+      Object.entries(state.phases || {})
+        .filter(([key]) => key.startsWith(`${mode}:`))
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, p]) => [key, { time: p.time, ver: p.ver, hash: p.hash }]),
     )
     modeHashes[mode] = hash({ renderVersion: RENDER_VERSION, phases: phaseHashes })
   }
@@ -270,6 +275,19 @@ async function doSync({ log = console.log, maxRenders = 0 } = {}) {
       writeState(state)
     }
     const tasks = buildTasks(state)
+    // 指纹算法升级时沿用与当前数据一致的成品图，避免公式变化触发一次全量重渲染
+    if (state.fingerprintVersion !== FINGERPRINT_VERSION) {
+      const allExist = state.successAt && tasks.every(t => fs.existsSync(path.join(outputDirs[t.mode], `${t.outputName}.png`)))
+      if (allExist) {
+        for (const t of tasks) {
+          state.fingerprints[t.mode] = state.fingerprints[t.mode] || {}
+          state.fingerprints[t.mode][t.outputName] = t.hash
+        }
+        log('[waste-plugin][endgame] 指纹格式升级，沿用现有成品图')
+      }
+      state.fingerprintVersion = FINGERPRINT_VERSION
+      writeState(state)
+    }
     let rendered = 0
     for (const task of tasks) {
       if (maxRenders && rendered >= maxRenders) break
