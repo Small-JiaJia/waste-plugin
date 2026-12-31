@@ -53,7 +53,7 @@ export class SingleGacha {
     user.today = { ...defaults.today, ...(user.today || {}) }
     user.week = { ...defaults.week, ...(user.week || {}) }
     const now = Date.now() / 1000
-    if (!user.today.expire || now > user.today.expire) {
+    if (!user.today.expire || now >= user.today.expire) {
       user.today = { star: [], expire: this.getEnd4(), num: 0, weaponNum: 0 }
     }
     if (!user.week.expire || now > user.week.expire) {
@@ -122,7 +122,8 @@ export class SingleGacha {
       }
     }
 
-    const up5 = this.role2 ? (now?.char5_2 || now?.char5 || []) : (now?.char5 || [])
+    const featured = this.role2 ? (now?.char5_2?.[0] || now?.char5?.[1]) : now?.char5?.[0]
+    const up5 = featured ? [featured] : []
     const up4 = now?.char4 || []
     return {
       up4, up5,
@@ -135,7 +136,12 @@ export class SingleGacha {
 
   // ---------- 抽卡主流程 ----------
 
+  get available () {
+    return this.type === 'permanent' || (this.pool.up5?.length > 0 && this.pool.up4?.length > 0)
+  }
+
   lottery () {
+    if (!this.available) throw new Error('当前卡池未开放或数据不完整')
     if (!this.lottery5()) {
       if (!this.lottery4()) {
         this.lottery3()

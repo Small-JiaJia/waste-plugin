@@ -1,16 +1,32 @@
-// 期次 → 成品文件名。旧期次按玉衡杯最后版本数据里的名称；4.7 之后的深渊/剧诗按周期映射。
-export const abyssNewNames = {
-  51: '6.4', 52: '6.5A', 53: '6.5B', 54: '6.6', 55: '6.7',
-  56: '7.0A', 57: '7.0B', 58: '7.1', 59: '7.2A', 60: '7.2B',
+import fs from 'node:fs'
+import path from 'node:path'
+import { generatedRoot } from './paths.js'
+import { isPhaseLive } from './sources.js'
+
+// Earlier phases come from the bundled historical tables.
+const firstPhase = { abyss: 51, theater: 21, stygian: 7 }
+
+export function phaseNames(mode, phases, now = new Date()) {
+  const versions = new Map()
+  for (const { _id, Ver, Time } of phases) {
+    if (_id < firstPhase[mode] || !isPhaseLive(Time, now)) continue
+    const version = String(Ver).split('-')[0].trim()
+    if (!/^\d+\.\d+$/.test(version)) throw new Error(`${mode}/${_id} 版本号无效`)
+    if (!versions.has(version)) versions.set(version, [])
+    versions.get(version).push(_id)
+  }
+  const names = {}
+  for (const [version, ids] of versions) {
+    ids.sort((a, b) => a - b).forEach((id, i) => {
+      names[id] = ids.length === 1 ? version : version + String.fromCharCode(65 + i)
+    })
+  }
+  return names
 }
 
-export const theaterNewNames = {
-  21: '6.4A', 22: '6.4B', 23: '6.5', 24: '6.6A', 25: '6.6B',
-  26: '6.7', 27: '7.0', 28: '7.1A', 29: '7.1B', 30: '7.2',
-}
-
-export const stygianNewNames = {
-  7: '6.4', 8: '6.5', 9: '6.6', 10: '6.7', 11: '7.0', 12: '7.1', 13: '7.2', 14: '7.3',
+export function readPhaseMap() {
+  try { return JSON.parse(fs.readFileSync(path.join(generatedRoot, 'phase-map.json'), 'utf8')) }
+  catch { return {} }
 }
 
 export function aliasesForLegacyAbyssName(name) {
@@ -19,5 +35,5 @@ export function aliasesForLegacyAbyssName(name) {
 }
 
 export function headerVersionFromOutput(output) {
-  return String(output).replace(/[AB]$/, '')
+  return String(output).replace(/[A-Z]$/, '')
 }

@@ -4,7 +4,7 @@ import crypto from 'node:crypto'
 import { assetsRoot, cacheRoot, dataRoot, generatedRoot, outputDirs, snapshotRoot, stateFile, legacyRoot } from './paths.js'
 import { getAliothIndex, getAliothPhase, getNanokaManifest, parsePhaseEnd } from './sources.js'
 import { evalGlobals, loadVendorData } from './legacy.js'
-import { abyssNewNames, theaterNewNames, stygianNewNames, aliasesForLegacyAbyssName, headerVersionFromOutput } from './naming.js'
+import { phaseNames, readPhaseMap, aliasesForLegacyAbyssName, headerVersionFromOutput } from './naming.js'
 import { buildAbyssData } from './adapters/abyss.js'
 import { buildTheaterData } from './adapters/theater.js'
 import { buildStygianData } from './adapters/stygian.js'
@@ -12,8 +12,8 @@ import { ensureAsset, renderPhase } from './render.js'
 
 const MODES = ['abyss', 'theater', 'stygian']
 const STATE_VERSION = 2
-const FINGERPRINT_VERSION = 2
-const ADAPTER_VERSION = 2
+const FINGERPRINT_VERSION = 3
+const ADAPTER_VERSION = 3
 const RENDER_VERSION = '2026-12-28-fingerprint-1'
 const RECENT_WINDOW_MS = 30 * 24 * 3600 * 1000
 const RECENT_REVALIDATE_MS = 6 * 3600 * 1000
@@ -100,78 +100,30 @@ async function renderIfNeeded(task, state, log) {
   return { skipped: false }
 }
 
-export function buildTasks(state) {
+export function buildTasks(state, map = readPhaseMap()) {
   const tasks = []
-  const modeHashes = {}
-  for (const mode of MODES) {
-    // 指纹只取期次内容字段；fetchedAt 是复查时间，进入指纹会导致每次重验证都触发全模式重渲染
-    const phaseHashes = Object.fromEntries(
-      Object.entries(state.phases || {})
-        .filter(([key]) => key.startsWith(`${mode}:`))
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, p]) => [key, { time: p.time, ver: p.ver, hash: p.hash }]),
-    )
-    modeHashes[mode] = hash({ renderVersion: RENDER_VERSION, phases: phaseHashes })
+  const legacy = {
+    abyss: loadVendorData('database.js', '_SpiralAbyssSchedule').map(x => x.Name),
+    theater: loadVendorData('maze.js', '_plane').map(x => x.Ver),
+    stygian: loadVendorData('bosschallenge.js', 'BossChallenge_Schedule').map(x => x.Ver),
   }
-  // 深渊：旧 vendor 数据回放 + 新期 Alioth 适配
-  const abyssOld = loadVendorData('database.js', '_SpiralAbyssSchedule').map(x => x.Name)
-  const seen = new Set()
-  for (const name of abyssOld) {
-    for (const alias of aliasesForLegacyAbyssName(name)) {
-      if (seen.has(alias)) continue
-      seen.add(alias)
-      tasks.push({
-        mode: 'abyss', outputName: alias, selector: name, isNew: false,
-        hash: hash({ modeHash: modeHashes.abyss, selector: name, outputName: alias }),
-      })
+  for (const mode of MODES) {
+    const seen = new Set()
+    for (const selector of legacy[mode]) {
+      for (const outputName of mode === 'abyss' ? aliasesForLegacyAbyssName(selector) : [selector]) {
+        if (seen.has(outputName)) continue
+        seen.add(outputName)
+        const fingerprint = hash([RENDER_VERSION, mode, selector, outputName])
+        tasks.push({ mode, outputName, selector, isNew: false, hash: fingerprint })
+      }
+    }
+    for (const [outputName, meta] of Object.entries(map[mode] || {})) {
+      const phase = state.phases?.[`${mode}:${meta.id}`] || meta
+      const fingerprint = hash([RENDER_VERSION, mode, outputName, meta.id, phase.time, phase.hash])
+      tasks.push({ mode, outputName, selector: outputName, isNew: true, hash: fingerprint })
     }
   }
-  const abyssNew = loadGeneratedPhaseNames('abyss')
-  for (const [name, meta] of Object.entries(abyssNew)) {
-    tasks.push({
-      mode: 'abyss', outputName: name, selector: name, isNew: true,
-      hash: hash({ modeHash: modeHashes.abyss, phaseHash: meta.hash, name }),
-    })
-  }
-  // 剧诗：旧 vendor + 新期
-  const theaterOld = loadVendorData('maze.js', '_plane').map(x => x.Ver)
-  for (const name of theaterOld) {
-    tasks.push({
-      mode: 'theater', outputName: name, selector: name, isNew: false,
-      hash: hash({ modeHash: modeHashes.theater, selector: name }),
-    })
-  }
-  const theaterNew = loadGeneratedPhaseNames('theater')
-  for (const [name, meta] of Object.entries(theaterNew)) {
-    tasks.push({
-      mode: 'theater', outputName: name, selector: name, isNew: true,
-      hash: hash({ modeHash: modeHashes.theater, phaseHash: meta.hash, name }),
-    })
-  }
-  // 幽境：旧 vendor + 新期
-  const styOld = loadVendorData('bosschallenge.js', 'BossChallenge_Schedule').map(x => x.Ver)
-  for (const name of styOld) {
-    tasks.push({
-      mode: 'stygian', outputName: name, selector: name, isNew: false,
-      hash: hash({ modeHash: modeHashes.stygian, selector: name }),
-    })
-  }
-  const styNew = loadGeneratedPhaseNames('stygian')
-  for (const [name, meta] of Object.entries(styNew)) {
-    tasks.push({
-      mode: 'stygian', outputName: name, selector: name, isNew: true,
-      hash: hash({ modeHash: modeHashes.stygian, phaseHash: meta.hash, name }),
-    })
-  }
   return tasks
-}
-
-function loadGeneratedPhaseNames(mode) {
-  const file = path.join(generatedRoot, 'phase-map.json')
-  try {
-    const all = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return all[mode] || {}
-  } catch { return {} }
 }
 
 function writePhaseMap(abyss, theater, stygian, state) {
@@ -184,7 +136,9 @@ function writePhaseMap(abyss, theater, stygian, state) {
     }
   }
   fs.mkdirSync(generatedRoot, { recursive: true })
-  fs.writeFileSync(file, JSON.stringify(map, null, 2))
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(map, null, 2))
+  fs.renameSync(tmp, file)
 }
 
 function collectAssetPaths(mode) {
@@ -251,22 +205,32 @@ async function doSync({ log = console.log, maxRenders = 0 } = {}) {
   log('[waste-plugin][endgame] 检查三路数据源')
   try {
     await getNanokaManifest({ force: true }).catch(() => {})
-    const { changedModes } = await fetchAllHistory(state, log)
+    const previousMap = readPhaseMap()
+    const { changedModes, all } = await fetchAllHistory(state, log)
+    const now = new Date()
+    // A pre-announced phase can open without any change to the remote index.
+    for (const mode of MODES) {
+      const names = phaseNames(mode, all[mode], now)
+      const previous = previousMap[mode] || {}
+      if (Object.keys(names).length !== Object.keys(previous).length ||
+          Object.entries(names).some(([id, name]) => String(previous[name]?.id) !== id ||
+            previous[name]?.hash !== state.phases[`${mode}:${id}`].hash)) changedModes.add(mode)
+    }
     const needBuild = changedModes.size > 0 || !generatedReady() || state.adapterVersion !== ADAPTER_VERSION
     if (needBuild) {
-      const abyss = await buildAbyssData()
-      const theater = await buildTheaterData()
-      const stygian = await buildStygianData()
+      const abyss = await buildAbyssData({ now })
+      const theater = await buildTheaterData({ now })
+      const stygian = await buildStygianData({ now })
       writePhaseMap(abyss.generated, theater.generated, stygian.generated, state)
       state.adapterVersion = ADAPTER_VERSION
       writeState(state)
     }
     const assetPaths = [...new Set(MODES.flatMap(mode => collectAssetPaths(mode)))]
-    const now = Date.now()
+    const nowMs = Date.now()
     const missingOnDisk = assetPaths.filter(p => !assetExists(p))
     const candidates = missingOnDisk.filter(p => {
       const last = Date.parse(state.missingAssets[p] || '')
-      return needBuild || !last || now - last >= MISSING_RETRY_MS
+      return needBuild || !last || nowMs - last >= MISSING_RETRY_MS
     })
     if (candidates.length) {
       const { stillMissing } = await prefetchAssets(candidates, log)
@@ -274,16 +238,17 @@ async function doSync({ log = console.log, maxRenders = 0 } = {}) {
       for (const p of stillMissing) state.missingAssets[p] = new Date(now).toISOString()
       writeState(state)
     }
-    const tasks = buildTasks(state)
+    const map = readPhaseMap()
+    const tasks = buildTasks(state, map)
     // 指纹算法升级时沿用与当前数据一致的成品图，避免公式变化触发一次全量重渲染
     if (state.fingerprintVersion !== FINGERPRINT_VERSION) {
-      const allExist = state.successAt && tasks.every(t => fs.existsSync(path.join(outputDirs[t.mode], `${t.outputName}.png`)))
-      if (allExist) {
+      if (state.successAt && !state.lastError && state.fingerprintVersion === 2) {
         for (const t of tasks) {
-          state.fingerprints[t.mode] = state.fingerprints[t.mode] || {}
+          if (!state.fingerprints[t.mode]?.[t.outputName]) continue
+          if (t.isNew && hash(previousMap[t.mode]?.[t.outputName] || {}) !== hash(map[t.mode][t.outputName])) continue
           state.fingerprints[t.mode][t.outputName] = t.hash
         }
-        log('[waste-plugin][endgame] 指纹格式升级，沿用现有成品图')
+        log('[waste-plugin][endgame] 指纹格式升级，沿用未变化的成品图')
       }
       state.fingerprintVersion = FINGERPRINT_VERSION
       writeState(state)

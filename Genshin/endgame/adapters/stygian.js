@@ -1,8 +1,8 @@
 import path from 'node:path'
 import { generatedRoot } from '../paths.js'
 import { loadVendorData, oldBossHtml, writeVars } from '../legacy.js'
-import { getAliothIndex, getAliothPhase, getNanokaLeylineNames, isPhaseLive } from '../sources.js'
-import { stygianNewNames } from '../naming.js'
+import { getAliothIndex, getAliothPhase, getNanokaLeylineNames } from '../sources.js'
+import { phaseNames } from '../naming.js'
 
 function tokenizeHtml(text = '') {
   return String(text)
@@ -52,7 +52,8 @@ export async function buildStygianData({ now = new Date() } = {}) {
   const old = loadVendorData('bosschallenge.js', '({BossChallenge_Schedule,BossChallenge_Monsters})')
   const index = await getAliothIndex('stygian')
   const nanokaNames = await getNanokaLeylineNames()
-  const phases = index.Phases.filter(p => stygianNewNames[p._id] && isPhaseLive(p.Time, now)).sort((a, b) => a._id - b._id)
+  const stygianNewNames = phaseNames('stygian', index.Phases, now)
+  const phases = index.Phases.filter(p => stygianNewNames[p._id]).sort((a, b) => a._id - b._id)
   for (const meta of phases) {
     const name = stygianNewNames[meta._id]
     const p = await getAliothPhase('stygian', meta._id)

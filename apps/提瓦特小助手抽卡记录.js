@@ -14,6 +14,8 @@
  * 依赖：genshin 插件（GachaLog/gsCfg/MysInfo）、miao-plugin（Weapon/Data）、node-fetch、moment
  */
 import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { writeRecordPools } from '../model/recordFiles.js';
 import moment from "moment";
 import fetch from "node-fetch";
 import YAML from "yaml";
@@ -116,6 +118,25 @@ export class ImportGcLog extends plugin {
       }
     }
 
+    /**
+     * 可选兼容逍遥抽卡归档：读本地前先把 archive 并集并入当前身份目录，
+     * 让上传包含归档里的完整历史。特性探测失败/旧版 xiaoyao 没有该模块时静默跳过。
+     */
+    try {
+      const archiveMod = `${_path}/plugins/xiaoyao-cvs-plugin/model/gachaArchive.js`;
+      if (fs.existsSync(archiveMod)) {
+        const mod = await import(pathToFileURL(archiveMod).href);
+        if (typeof mod.ensureArchiveSynced === "function") {
+          const synced = await mod.ensureArchiveSynced({ user_id: e.user_id, uid, game: "gs" });
+          if (synced && synced.ok === false) {
+            globalThis.logger?.debug?.(`[waste-plugin][提瓦特小助手] 抽卡归档未同步：${synced.reason || "unknown"}`);
+          }
+        }
+      }
+    } catch (err) {
+      globalThis.logger?.warn?.(`[waste-plugin][提瓦特小助手] 可选抽卡归档同步失败：${err?.message || err}`);
+    }
+
     /** 读取本地抽卡记录 */
     let dir = `${_path}/data/gachaJson/${e.user_id}/${uid}`;
     if (!fs.existsSync(dir)) {
@@ -131,14 +152,16 @@ export class ImportGcLog extends plugin {
       let arr;
       try {
         arr = JSON.parse(fs.readFileSync(file, "utf8"));
-      } catch (err) {
-        console.error(err);
-        continue;
+      } catch {
+        e.reply(`本地 ${type}.json 无法读取，本次更新已取消`);
+        return true;
       }
-      if (!Array.isArray(arr)) continue;
+      if (!Array.isArray(arr) || arr.some(r => !r?.id || !r.name || !r.time || !r.item_type || !r.rank_type ||
+        !matchesUid(r.uid, uid) || normalizeRemoteRecord({ ...r, gacha_type: r.gacha_type || type })?.uigf_gacha_type !== type)) {
+        e.reply(`本地 ${type}.json 记录格式或 UID 异常，本次更新已取消`);
+        return true;
+      }
       for (let r of arr) {
-        if (!r || !r.id || !r.name || !r.time || !r.item_type || !r.rank_type) continue;
-        if (r.uid && String(r.uid) !== String(uid)) continue;
         let id = String(r.id);
         if (map.has(id)) continue;
         map.set(id, {
@@ -205,14 +228,11 @@ export class ImportGcLog extends plugin {
     let remoteCount = 0;
     let remoteOnly = 0;
     let remoteEarliest = "";
-    for (let r of remoteRes.list || []) {
-      if (r?.uid && String(r.uid) !== String(uid)) continue;
-      let rec = normalizeRemoteRecord(r);
-      if (!rec) continue;
+    for (let rec of remoteRes.list) {
       remoteCount++;
       if (!remoteEarliest || rec.time < remoteEarliest) remoteEarliest = rec.time;
       if (map.has(rec.id)) continue;
-      map.set(rec.id, rec);
+      map.set(rec.id, normalizeRemoteRecord(rec));
       countMap[rec.uigf_gacha_type]++;
       remoteOnly++;
     }
@@ -299,21 +319,24 @@ export class ImportGcLog extends plugin {
         return true;
       }
       html = await res.text();
-    } catch (err) {
-      console.error(err);
+    } catch {
       e.reply(`UID:${uid} 更新提瓦特小助手失败：接口无法访问或请求超时`);
       return true;
     }
 
-    let fontMatch = html.match(/<font[^>]*>([\s\S]*?)<\/font>/i);
-    let tip = fontMatch ? fontMatch[1].replace(/<[^>]+>/g, "").trim() : "";
-    if ((fontMatch && /color\s*:\s*red/i.test(fontMatch[0])) || /失败|错误/.test(tip)) {
-      e.reply(`UID:${uid} 更新提瓦特小助手失败：${tip || "未知错误"}`, false, { at: true });
+    const receipts = [...html.matchAll(/<font\b([^>]*)>([\s\S]*?)<\/font>/gi)];
+    const tips = receipts.map(m => m[2].replace(/<[^>]+>/g, '').trim());
+    if (receipts.some(m => /color\s*[:=]\s*['"]?(red|#f00|#ff0000)\b/i.test(m[1])) ||
+        tips.some(t => /失败|错误|[未不].*成功|异常|拒绝/.test(t))) {
+      e.reply(`UID:${uid} 更新提瓦特小助手失败，请核对云端记录。`, false, { at: true });
+      return true;
+    }
+    if (!tips.some(t => /^(?:(?:抽卡)?记录|数据)?(?:导入|更新|上传|同步|保存|写入)\s*成功(?:[！!。,:，：\s]|$)|^成功[！!。]?$/.test(t))) {
+      e.reply(`UID:${uid} 未收到明确的成功回执，请先核对小助手云端记录，勿重复上传。`, false, { at: true });
       return true;
     }
 
     let msg = `${head}\n本地抽卡记录已更新到提瓦特小助手云端\n共${total}条：角色${countMap[301]} / 武器${countMap[302]} / 集录${countMap[500]} / 常驻${countMap[200]}`;
-    if (tip) msg += `\n小助手返回：${tip}`;
     msg += `\n提示：更新已写入云端，在小程序内从历史记录进入即可看到最新记录，无需手动同步；仅在小程序内修改/新增记录后，才需点右上角「同步云端」`;
     await e.reply(msg, false, { at: true });
     return true;
@@ -367,25 +390,14 @@ export class ImportGcLog extends plugin {
   }
 
   async confirm() {
-    if (!this.e.msg || this.e.at || this.e.img) {
-        this.reply("操作错误已取消");
-        return;
-    }
-
-    const userInput = this.e.msg.trim();
-    if (userInput === '取消') {
-        this.reply("已取消操作");
-        this.finish("confirm");  // 清理确认操作的上下文或状态
-        return;
-    } 
-    else if (userInput !== '确认' && userInput !== '确定') {
-        this.reply("操作错误已取消");
-        return;
-    }
-
-    // 读取确认上下文
-    let { confirm = {} } = this.getContext();
+    const confirm = this.getContext('confirm');
     this.finish("confirm");
+    const userInput = String(this.e.msg || '').trim();
+    if (userInput === '取消') return this.reply('已取消操作');
+    if (!confirm || this.e.at || this.e.img || !['确认', '确定'].includes(userInput) ||
+        confirm.group_id !== this.e.group_id) {
+      return this.reply('操作错误已取消');
+    }
 
     if (confirm.gcAction === "update") {
       this.reply("开始更新提瓦特小助手抽卡记录，请稍后...");
@@ -398,7 +410,6 @@ export class ImportGcLog extends plugin {
     this.e.authkey = confirm.authkey;
     this.e.uid = confirm.uid;
     await this._getGcLog(confirm);
-    this.reply("抽卡记录覆盖完成。");
   }
 
   async logUrl() {
@@ -436,35 +447,44 @@ export class ImportGcLog extends plugin {
       return true;
     }
     let list = res.list;
-    if (!list?.length || list?.length <= 0) {
+    if (!list.length) {
       /** 常规记录为空时仍同步千星记录，避免只有千星记录的账号无法下载 */
       await e.reply(`UID:${e.uid}提瓦特小助手常规抽卡记录为空，保留本地常规记录，仅同步千星奇域记录...`, false, { at: true });
       let ugc = await syncUgcToLocal(dir, e.authkey, region, e.uid);
       await e.reply(ugcSummaryText(e.uid, ugc), false, { at: true });
       return true;
     }
-    let data = await dealJson(list, e);
-    if (!data) return true;
+    let data;
+    try {
+      data = await dealJson(list);
+    } catch {
+      await e.reply('抽卡记录解析失败，已取消覆盖。');
+      return true;
+    }
+    const pools = {};
     let msg = `UID:${e.uid}\n已用提瓦特小助手抽卡记录覆盖本地记录`;
-    let gachaLog = new GachaLog(e);
-    gachaLog.uid = e.uid;
     for (let type of [ "301", "302", "200" ]) {
       if (!this.typeName[type]) continue;
-      gachaLog.type = type;
       /** 小助手为空的卡池也写空数组，确保本地不留旧数据 */
       let finalJson = mergeJson([], data[type] || []);
-      gachaLog.writeJson(finalJson);
+      pools[type] = finalJson;
       msg += `\n${this.typeName[type]}记录：覆盖为${finalJson.length}条`;
     }
     /** 小助手不提供集录（500）数据，无返回时保留本地集录记录，避免被空数组清空 */
     if (data[500]?.length) {
-      gachaLog.type = "500";
       let final500 = mergeJson([], data[500]);
-      gachaLog.writeJson(final500);
+      pools[500] = final500;
       msg += `\n${this.typeName[500]}记录：覆盖为${final500.length}条`;
     } else {
       let local500 = readLocalJson(dir, "500");
       msg += `\n${this.typeName[500]}记录：小助手不提供，保留本地${local500.length}条`;
+    }
+
+    try {
+      writeRecordPools(dir, pools);
+    } catch {
+      await e.reply(`UID:${e.uid} 本地写入失败，请检查各池记录和磁盘权限。`);
+      return true;
     }
 
     /** 千星奇域记录：小助手不返回，改为从官方颂愿接口同步并合并到本地 */
@@ -518,7 +538,7 @@ function downloadWarning(uid) {
   return [
     "警告：即将用【提瓦特小助手】的记录覆盖本地抽卡记录",
     "角色/武器/常驻：以小助手云端为准，本地独有记录会被清空",
-    "集录：小助手不提供，将保留本地集录记录",
+    "集录：云端未返回时保留本地集录记录，有返回时以云端为准",
     "千星奇域（常驻/活动颂愿）：从官方颂愿记录同步并合并到本地，记录较多时约需1~2分钟",
     `UID:${uid}`,
     "免责声明：本功能通过非官方接口覆盖本地抽卡记录，可能造成本地记录丢失，请确认后使用，后果自负。",
@@ -552,7 +572,7 @@ function readLocalJson(dir, type) {
 }
 
 function getServer(uid) {
-  switch (String(uid)[0]) {
+  switch (String(uid).slice(0, -8)) {
     case "1":
     case "2":
       return "cn_gf01"; // 官服
@@ -571,35 +591,11 @@ function getServer(uid) {
   return "cn_gf01";
 }
 
-async function dealJson(list, e) {
-  if (!Array.isArray(list) || !list.length) {
-    e.reply("提瓦特小助手抽卡记录为空，已取消覆盖");
-    return false;
-  }
-
-  /** 必要字段 */
-  let reqField = ["gacha_type", "item_type", "name", "time"];
-  for (let v of reqField) {
-    if (!list[0]?.[v]) {
-      e.reply(`json文件内容错误：缺少必要字段${v}`);
-      return false;
-    }
-  }
-
-  /** 倒序 */
-  if (moment(list[0].time).format("x") < moment(list[list.length - 1].time).format("x")) {
-    list = list.reverse();
-  }
-
-  /** 四个卡池都初始化为空数组，未识别类型的记录不会落进 undefined 桶 */
+async function dealJson(list) {
   let data = { 301: [], 302: [], 500: [], 200: [] };
   let fiveRoleList = gsCfg.getdefSet("role", "other").five;
   let fourRoleList = gsCfg.getdefSet("role", "other").four;
-  let total = 0;
-  for (let val of list) {
-    /** 与小助手返回数据的归一化逻辑保持一致：缺少 uigf_gacha_type 时按 gacha_type 归桶，400 归入集录 500 */
-    let rec = normalizeRemoteRecord(val);
-    if (!rec) continue;
+  for (const rec of list) {
     if (!rec.rank_type) {
       if (rec.item_type === "角色") {
         let roleId = gsCfg.roleNameToID(rec.name);
@@ -622,24 +618,7 @@ async function dealJson(list, e) {
         }
       }
     }
-    /** 落盘时保留云端原始字段（uid/lang 等），并补齐归一化后的必要字段，保持与本地原格式一致 */
-    let stored = {
-      ...val,
-      gacha_type: rec.gacha_type,
-      item_id: rec.item_id,
-      count: rec.count,
-      time: rec.time,
-      name: rec.name,
-      item_type: rec.item_type,
-      rank_type: rec.rank_type,
-      id: rec.id
-    };
-    data[rec.uigf_gacha_type].push(stored);
-    total++;
-  }
-  if (!total) {
-    e.reply("提瓦特小助手返回的记录格式无法识别，已取消覆盖，避免清空本地记录");
-    return false;
+    data[rec.uigf_gacha_type].push(rec);
   }
 
   return data;
@@ -687,30 +666,43 @@ async function fetchAssistantGacha(uid, authkey, region) {
       return { ok: false, msg: `提瓦特小助手接口返回错误 HTTP ${response.status}` };
     }
     json = await response.json();
-  } catch (err) {
-    console.error(err);
+  } catch {
     return { ok: false, msg: "提瓦特小助手接口无法访问或请求超时" };
   }
-  if (!json || !json.list) {
-    console.log(json);
-    return { ok: false, msg: `获取失败 ${json?.result || "未知错误"}` };
+  if (!Array.isArray(json?.list)) {
+    return { ok: false, msg: '小助手未返回有效的记录列表，已取消操作' };
   }
-  return { ok: true, list: json.list };
+  if (!matchesUid(json.uid, uid) || !matchesUid(json.info?.uid, uid)) {
+    return { ok: false, msg: '小助手返回的 UID 不匹配，已取消操作' };
+  }
+  const list = [];
+  for (const raw of json.list) {
+    const rec = normalizeRemoteRecord(raw);
+    if (!rec || !matchesUid(raw.uid, uid)) {
+      return { ok: false, msg: '小助手记录格式异常或 UID 不匹配，已取消操作' };
+    }
+    list.push({ ...raw, ...rec });
+  }
+  return { ok: true, list };
+}
+
+// Some UIGF exports carry the UID only in info, not on individual rows.
+function matchesUid(value, uid) {
+  return value == null || value === '' || String(value) === String(uid);
 }
 
 /** 将小助手返回的记录规范成与本地一致的 UIGF 条目，按 id 与本地记录对齐 */
 function normalizeRemoteRecord(r) {
-  if (!r || !r.id || !r.name || !r.time || !r.item_type) return null;
-  let type = String(r.uigf_gacha_type || "");
-  if (![ "301", "302", "500", "200" ].includes(type)) {
-    let gt = String(r.gacha_type || "");
-    if (gt === "400") type = "500";
-    else if ([ "301", "302", "200" ].includes(gt)) type = gt;
-    else return null;
-  }
+  if (!r || !r.id || !r.name || !r.time || !r.item_type ||
+      (typeof r.id === 'number' && !Number.isSafeInteger(r.id))) return null;
+  const gt = String(r.gacha_type || r.uigf_gacha_type || '');
+  const type = gt === '400' ? '301' : gt;
+  const declared = String(r.uigf_gacha_type || type);
+  if (!['301', '302', '500', '200'].includes(type) ||
+      (declared === '400' ? '301' : declared) !== type) return null;
   return {
     uigf_gacha_type: type,
-    gacha_type: String(r.gacha_type || (type === "500" ? "400" : type)),
+    gacha_type: gt,
     item_id: String(r.item_id || ""),
     count: String(r.count || "1"),
     time: r.time,
@@ -727,7 +719,8 @@ function buildAnalyseUrl(authkey, region) {
     ? "https://public-operation-hk4e.mihoyo.com"
     : "https://public-operation-hk4e-sg.hoyoverse.com";
   let timestamp = Math.floor(Date.now() / 1000);
-  return `${host}/gacha_info/api/getGachaLog?authkey_ver=1&sign_type=2&auth_appid=webview_gacha&init_type=301&gacha_id=fecafa7b6560db5f3182222395d88aaa6aaac1bc&timestamp=${timestamp}&lang=zh-cn&device_type=mobile&plat_type=ios&region=${region}&authkey=${encodeURIComponent(authkey)}&game_biz=hk4e_cn&gacha_type=301&page=1&size=5&end_id=0`;
+  const biz = region?.startsWith('os_') ? 'hk4e_global' : 'hk4e_cn';
+  return `${host}/gacha_info/api/getGachaLog?authkey_ver=1&sign_type=2&auth_appid=webview_gacha&init_type=301&gacha_id=fecafa7b6560db5f3182222395d88aaa6aaac1bc&timestamp=${timestamp}&lang=zh-cn&device_type=mobile&plat_type=ios&region=${region}&authkey=${encodeURIComponent(authkey)}&game_biz=${biz}&gacha_type=301&page=1&size=5&end_id=0`;
 }
 
 /** 自动获取 authkey：redis 缓存（genshin 曾获取过）> xiaoyao-cvs-plugin 已绑定 stoken */

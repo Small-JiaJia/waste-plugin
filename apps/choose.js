@@ -24,9 +24,7 @@ export class Choose extends plugin {
 
 
   async choose (e) {
-    let choices = e.msg.split(/\s+/)
-    // Remove the first item
-    choices.shift()
+    const choices = e.msg.replace(/^#帮我选/, '').trim().split(/\s+/).filter(Boolean)
     
     // Trivial case
     if (choices.length == 0) {
@@ -67,12 +65,7 @@ export class Choose extends plugin {
       return items[i];
     }
 
-    // Apply the algorithm to choices
-    // let item = weightedRandom(choices, normalizedValues);
-    
-    // Take the maximum value
-    let maxIndex = normalizedValues.indexOf(Math.max(...normalizedValues));
-    let item = choices[maxIndex];
+    const item = weightedRandom(choices, normalizedValues);
 
     // Construct results
     let response = `我的选择是：${item}`

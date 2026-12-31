@@ -35,6 +35,7 @@ resources/version/*.yaml
 
 # 本地文档 / AI 研究资料 / 界面预览与截图产物
 docs/
+/AGENTS.md
 .workbuddy/
 .ui-preview/
 .screenshots/
@@ -45,7 +46,7 @@ docs/
 *.tmp.js
 *.tmp.mjs
 
-# 测试：仅本地保留，不纳入版本库（已入库文件需先 git rm --cached）
+# 测试仅在本地保留
 test/
 tests/
 __tests__/

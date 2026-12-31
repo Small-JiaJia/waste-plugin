@@ -2,8 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { generatedRoot, legacyRoot } from '../paths.js'
 import { loadVendorData, oldHtml, writeVars } from '../legacy.js'
-import { getAliothMonster, getAliothPhase, getAliothIndex, isPhaseLive } from '../sources.js'
-import { abyssNewNames } from '../naming.js'
+import { getAliothMonster, getAliothPhase, getAliothIndex } from '../sources.js'
+import { phaseNames } from '../naming.js'
 
 function floorToOld(floor) {
   const chambers = new Map()
@@ -41,7 +41,8 @@ export async function buildAbyssData({ now = new Date() } = {}) {
     _SpiralAbyssFloorEntryToLevelCoeffConfig,_SpiralAbyssFloorConfig,_local_legends,_coeff_override,_bossguide
   })`)
   const index = await getAliothIndex('abyss')
-  const newPhases = index.Phases.filter(p => abyssNewNames[p._id] && isPhaseLive(p.Time, now))
+  const abyssNewNames = phaseNames('abyss', index.Phases, now)
+  const newPhases = index.Phases.filter(p => abyssNewNames[p._id])
   newPhases.sort((a, b) => a._id - b._id)
 
   let floorId = 117

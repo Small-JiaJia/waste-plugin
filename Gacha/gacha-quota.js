@@ -1,4 +1,7 @@
-const RESERVE_DRAWS_SCRIPT = `
+const COMMIT_DRAWS_SCRIPT = `
+if redis.call('GET', KEYS[2]) ~= ARGV[4] then
+  return {-1, 0}
+end
 local current = tonumber(redis.call('GET', KEYS[1]) or '0')
 local limit = tonumber(ARGV[1])
 local count = tonumber(ARGV[2])
@@ -8,7 +11,8 @@ if limit > 0 and current + count > limit then
   return {0, current}
 end
 
-local updated = redis.call('INCRBY', KEYS[1], count)
+local updated = current + count
+redis.call('MSET', KEYS[1], updated, KEYS[3], ARGV[5])
 redis.call('EXPIREAT', KEYS[1], expiresAt)
 return {1, updated}
 `
@@ -20,8 +24,8 @@ function quotaKey (groupId, userId, type) {
   return `waste-plugin:gacha:daily:${scope}:${userId}:${type}`
 }
 
-/** Atomically reserve today's requested wishes for this user and pool. */
-export async function reserveDailyDraws ({ groupId, userId, type, count, limit, expiresAt }) {
+/** Commit pity and usage together, only while the caller owns the state lock. */
+export async function commitDailyDraws ({ groupId, userId, type, count, limit, expiresAt }, state) {
   const drawCount = Number(count)
   const dailyLimitValue = Number(limit)
   const dailyLimit = Number.isFinite(dailyLimitValue) && dailyLimitValue > 0
@@ -39,15 +43,16 @@ export async function reserveDailyDraws ({ groupId, userId, type, count, limit, 
     throw new TypeError('The next daily reset time must be a future Unix timestamp in seconds.')
   }
 
-  const result = await redis.eval(RESERVE_DRAWS_SCRIPT, {
-    keys: [quotaKey(groupId, userId, type)],
-    arguments: [String(dailyLimit), String(drawCount), String(resetAt)]
+  const result = await redis.eval(COMMIT_DRAWS_SCRIPT, {
+    keys: [quotaKey(groupId, userId, type), state.lockKey, state.stateKey],
+    arguments: [String(dailyLimit), String(drawCount), String(resetAt), state.token, state.value]
   })
   if (!Array.isArray(result) || result.length < 2) {
     throw new Error('Redis returned an invalid daily quota result.')
   }
 
   const [allowed, used] = result.map(Number)
+  if (allowed === -1) throw new Error('Gacha state lock was lost before saving.')
   if (![0, 1].includes(allowed) || !Number.isSafeInteger(used) || used < 0) {
     throw new Error('Redis returned an invalid daily quota result.')
   }

@@ -1,8 +1,8 @@
 import path from 'node:path'
 import { generatedRoot } from '../paths.js'
 import { loadVendorComputer, loadVendorData, writeVars } from '../legacy.js'
-import { getAliothIndex, getAliothPhase, isPhaseLive } from '../sources.js'
-import { theaterNewNames } from '../naming.js'
+import { getAliothIndex, getAliothPhase } from '../sources.js'
+import { phaseNames } from '../naming.js'
 
 function mazeHtml(text = '') {
   return String(text)
@@ -22,7 +22,8 @@ export async function buildTheaterData({ now = new Date() } = {}) {
   const old = loadVendorData('maze.js', '({_overall,_plane,_mons,_mp,_groups,_blessings,_slips,_mon_desc,_tl,_poses,_tarot})')
   const computer = loadVendorComputer()
   const index = await getAliothIndex('theater')
-  const phases = index.Phases.filter(p => theaterNewNames[p._id] && isPhaseLive(p.Time, now)).sort((a, b) => a._id - b._id)
+  const theaterNewNames = phaseNames('theater', index.Phases, now)
+  const phases = index.Phases.filter(p => theaterNewNames[p._id]).sort((a, b) => a._id - b._id)
   for (const meta of phases) {
     const name = theaterNewNames[meta._id]
     const p = await getAliothPhase('theater', meta._id)

@@ -11,7 +11,6 @@ import { SingleGacha } from '../Gacha/singlegacha.js'
 import { GachaLockTimeoutError, withGachaLock } from '../Gacha/gacha-lock.js'
 import { getImg, getStar, getElem } from '../Gacha/gacha-res.js'
 import { getDailyLimit, getRecallTime } from '../Gacha/gacha-config.js'
-import { reserveDailyDraws } from '../Gacha/gacha-quota.js'
 import { GACHA_DRAW_REGEXP, parseTenPullBatches } from '../Gacha/gacha-command.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -49,21 +48,21 @@ export class torrent extends plugin {
           role2: this.e.msg.includes('2')
         }).init()
 
-        const limitCheck = await reserveDailyDraws({
+        if (!core.available) return { unavailable: true }
+        const quota = {
           groupId,
           userId: this.e.user_id,
           type,
           count: totalDraw,
           limit: getDailyLimit(groupId, type),
           expiresAt: core.user.today.expire
-        })
-
-        if (!limitCheck.ok) return { ok: false, limitCheck }
+        }
 
         const recallTime = getRecallTime(groupId)
         if (isSingle) {
           const data = await this.runSingle(core)
-          await core.saveUser(lock)
+          const limitCheck = await lock.commitDraws(core.user, quota)
+          if (!limitCheck.ok) return { ok: false, limitCheck }
           return { ok: true, isSingle, data, recallTime }
         }
 
@@ -76,7 +75,8 @@ export class torrent extends plugin {
           all4 += data.nowFour
           batches.push(data)
         }
-        await core.saveUser(lock)
+        const limitCheck = await lock.commitDraws(core.user, quota)
+        if (!limitCheck.ok) return { ok: false, limitCheck }
         return { ok: true, isSingle, batches, all5, all4, recallTime }
       })
     } catch (err) {
@@ -89,6 +89,10 @@ export class torrent extends plugin {
       return true
     }
 
+    if (drawResult.unavailable) {
+      await this.reply('当前卡池未开放或数据不完整，本次未扣次数。', false, { at: this.e.user_id })
+      return true
+    }
     if (!drawResult.ok) {
       const { limitCheck } = drawResult
       await this.reply(

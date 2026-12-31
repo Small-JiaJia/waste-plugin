@@ -2,6 +2,7 @@ import plugin from '../../../lib/plugins/plugin.js'
 import _ from 'lodash'
 import fs from 'node:fs'
 import path from 'path'
+import { headerVersionFromOutput, readPhaseMap } from '../Genshin/endgame/naming.js'
 
 /**
  * 原神深渊版本查询插件
@@ -27,7 +28,7 @@ export class abyssVersion extends plugin {
       priority: 5,
       rule: [
         {
-          reg: `^#?(原神)?([1-9]\\.\\d{1})(${typeReg})$`,
+          reg: `^#?(原神)?([1-9]\\d*\\.\\d+)(${typeReg})$`,
           fnc: 'abyssVersion'
         }
       ]
@@ -67,6 +68,10 @@ export class abyssVersion extends plugin {
 
   /** 根据版本、玩法计算图片文件名编号 */
   calculateNumber(version, formalAbyss) {
+    const mode = { 深境螺旋: 'abyss', 幻想真境剧诗: 'theater', 幽境危战: 'stygian' }[formalAbyss]
+    const names = Object.keys(readPhaseMap()[mode] || {}).filter(name =>
+      /^\d+\.\d+[A-Z]?$/.test(name) && headerVersionFromOutput(name) === version)
+    if (names.length) return names.sort()
     // 幽境危战直接使用版本号
     if (formalAbyss === '幽境危战') {
       return [version]
@@ -94,7 +99,7 @@ export class abyssVersion extends plugin {
       Object.values(this.getAliases()).flatMap(obj => Object.entries(obj).flatMap(([k, a]) => [k, ...a]))
     ))
     const typeReg = aliasList.map(_.escapeRegExp).join("|")
-    const reg = new RegExp(`^#?(原神)?([1-9]\\.\\d{1})(${typeReg})$`)
+    const reg = new RegExp(`^#?(原神)?([1-9]\\d*\\.\\d+)(${typeReg})$`)
     const match = reg.exec(this.e.msg)
     if (!match) return false
 

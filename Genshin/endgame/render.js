@@ -5,7 +5,6 @@ import { createRequire } from 'node:module'
 import { assetsRoot, generatedRoot, legacyRoot, yunzaiRoot } from './paths.js'
 
 const require = createRequire(path.join(yunzaiRoot, 'package.json'))
-const standalonePuppeteer = require('puppeteer')
 const CHROME = process.env.ENDGAME_CHROME || 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe'
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
@@ -150,7 +149,7 @@ async function getBrowser() {
       globalThis.logger?.warn?.(`[waste-plugin][endgame] 复用 Yunzai 渲染器失败，降级独立浏览器：${err.message}`)
     }
   }
-  browser = await standalonePuppeteer.launch({
+  browser = await require('puppeteer').launch({
     headless: true,
     executablePath: CHROME,
     args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'],

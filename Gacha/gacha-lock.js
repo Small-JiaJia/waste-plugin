@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { commitDailyDraws } from './gacha-quota.js'
 
 const LOCK_TTL_MS = 30000
 const LOCK_WAIT_MS = 10000
@@ -73,6 +74,9 @@ export async function withGachaLock (e, action) {
   renewalTimer.unref?.()
 
   const lock = {
+    commitDraws (user, quota) {
+      return commitDailyDraws(quota, { lockKey, token, stateKey, value: JSON.stringify(user) })
+    },
     async saveState (key, value) {
       const saved = await redis.eval(SAVE_STATE_SCRIPT, {
         keys: [lockKey, key],

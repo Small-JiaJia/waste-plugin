@@ -46,7 +46,10 @@ export class RemoveBackground extends plugin {
     }
 
     const image = await this.getImage(e)
-    if (!image) return true
+    if (!image) {
+      await e.reply('请附带图片或回复一张图片后再发送抠图指令。', true)
+      return true
+    }
 
     // getImage awaits; recheck before acquiring the process-wide lock.
     if (isProcessing) {
